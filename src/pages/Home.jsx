@@ -182,15 +182,12 @@ function sentences(text) {
     .map((x) => x.trim())
     .filter(Boolean);
 }
-const POM_TOTAL = 25 * 60;
-const CIRC = 2 * Math.PI * 19;
-const LOFI_URL = "https://www.youtube.com/watch?v=jfKfPfyJRdk";
 const RITUAL_KEY = "mc_morning_dismissed";
 const ZONE_ORDER_KEY = "mc_zone_order";
 const WEEKLY_DROPS_KEY = "mc_weekly_drops";
-const DEFAULT_ZONE_ORDER = ["pulse", "weekly", "focus", "crosshairs", "hitlist", "brewing", "calendar"];
-// These three sit side by side when adjacent; alone they grow to full width.
-const THIRD_ZONES = ["crosshairs", "hitlist", "brewing"];
+const DEFAULT_ZONE_ORDER = ["pulse", "weekly", "focus", "hitlist", "brewing", "calendar"];
+// These two sit side by side when adjacent (2/3 + 1/3); alone they grow to full width.
+const THIRD_ZONES = ["hitlist", "brewing"];
 // The weekly plan is frozen in the second slot; only the other zones reorder.
 const FIXED_ZONE = "weekly";
 const FIXED_ZONE_INDEX = 1;
@@ -200,6 +197,8 @@ function withFixedZone(movable) {
   return order;
 }
 const GROWTH_ROWS = 6;
+// Most tasks the Hitlist reads from work_items (the ClickUp proxy caps at the same number per list).
+const HITLIST_MAX = 500;
 const MIN_DAY_OFFSET = -28;
 const MAX_DAY_OFFSET = 56;
 const DAY_STEP = 2;
@@ -233,13 +232,14 @@ const ENERGY = [
   { emoji: "😊", label: "Strong" },
   { emoji: "⚡", label: "Peak" },
 ];
-const SHUTDOWN_ITEMS = ["Inbox zero", "Tomorrow's MITs set", "Desk cleared", "Wins logged", "Calendar checked"];
 
 function loadZoneOrder() {
   try {
     const saved = JSON.parse(localStorage.getItem(ZONE_ORDER_KEY));
     if (!Array.isArray(saved)) return DEFAULT_ZONE_ORDER;
-    // The old combined "growth" zone becomes its three cards, in place.
+    // The old combined "growth" zone becomes its cards, in place. A saved
+    // "crosshairs" zone is dropped (it now lives inside the Focus Engine); the
+    // filter against DEFAULT_ZONE_ORDER removes it and keeps the rest in order.
     const expanded = saved.flatMap((id) => (id === "growth" ? THIRD_ZONES : [id]));
     const valid = [...new Set(expanded)].filter((id) => DEFAULT_ZONE_ORDER.includes(id));
     return withFixedZone([...valid, ...DEFAULT_ZONE_ORDER.filter((id) => !valid.includes(id))]);
@@ -485,7 +485,7 @@ function MobileNav() {
   );
 }
 
-function Sidebar({ fullName, ritualDone }) {
+function Sidebar({ fullName }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const isActive = (to) => (to === "/" ? pathname === "/" : pathname === to || pathname.startsWith(`${to}/`));
@@ -521,10 +521,6 @@ function Sidebar({ fullName, ritualDone }) {
         <div className="sb-user">
           <svg style={{ width: 13, height: 13, stroke: "currentColor", fill: "none", strokeWidth: 2 }} viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
           {fullName}
-        </div>
-        <div className="sb-ci">
-          <div className="ci-dot"></div>
-          <span style={{ fontSize: 10, color: "var(--green)", fontWeight: 600 }}>{ritualDone ? "Ritual complete" : "Ritual pending"}</span>
         </div>
       </div>
     </div>
@@ -644,6 +640,9 @@ const WEEKLY_DONE_KEY = "mc_weekly_done";
 // Tasks due outside the current week: { "yyyy-MM-dd": ["task label", …] }
 const CALENDAR_DOTS_KEY = "mc_calendar_dots";
 const EMPTY_MIT_STATE = { done: false, meta: {} };
+// A MIT's optional time lives in its mit_meta entry as "HH:MM" (24-hour).
+const MIT_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const mitTime = (st) => (MIT_TIME_RE.test(st?.meta?.time ?? "") ? st.meta.time : null);
 
 function readJson(key) {
   try {
@@ -730,7 +729,6 @@ export default function Home() {
   const mitStateRef = useRef([]);
   mitsRef.current = mits;
   mitStateRef.current = mitState;
-  const [blocks, setBlocks] = useState([]);
   const [weeklyDone, setWeeklyDone] = useState(() => readJson(WEEKLY_DONE_KEY));
   // ClickUp tasks and Mission Control work_items; tasks typed here live in
   // logTasks (daily_logs.tasks).
@@ -740,6 +738,7 @@ export default function Home() {
   const logTasksRef = useRef([]);
   logTasksRef.current = logTasks;
   const [hitlistError, setHitlistError] = useState(null);
+  const [hitlistFilter, setHitlistFilter] = useState("all"); // "all" | "stale" | "clickup"
   // Hitlist edits made in the panel: { [id]: { done, label, props } }. ClickUp
   // tasks aren't written back, so these live in component state.
   const [hitlistMeta, setHitlistMeta] = useState({});
@@ -751,7 +750,7 @@ export default function Home() {
   const [seoOkr, setSeoOkr] = useState(null);
   const [syncing, setSyncing] = useState(false);
   const [triagePending, setTriagePending] = useState(0);
-  const schema = useRef({ mitColumns: false, timeBlocks: false, mitDone: false, mitMeta: false });
+  const schema = useRef({ mitColumns: false, mitDone: false, mitMeta: false });
   const savedMitCount = useRef(0);
 
   // Pending triage items, for the pill next to the morning brief.
@@ -762,7 +761,6 @@ export default function Home() {
   }, []);
 
   const [showRitual, setShowRitual] = useState(() => !ritualDismissed());
-  const [ritualDone, setRitualDone] = useState(false);
 
   // ---- Loaders ----------------------------------------------------------------
   const loadPulse = useCallback(async () => {
@@ -893,12 +891,11 @@ export default function Home() {
     const days = getWeekDates(offset);
     const startISO = isoDate(days[0]);
     const endISO = isoDate(days[6]);
-    const [rfqs, deliveries, invoices, cal, logs] = await Promise.all([
+    const [rfqs, deliveries, invoices, cal] = await Promise.all([
       supabase.from("rfqs").select("rfq_number, title, closing_date").gte("closing_date", startISO).lte("closing_date", endISO),
       supabase.from("deliveries").select("delivery_date, purchase_orders(po_number)").gte("delivery_date", startISO).lte("delivery_date", endISO),
       supabase.from("invoices").select("invoice_number, due_date").neq("status", "paid").gte("due_date", startISO).lte("due_date", endISO),
       fetchCalendarEventsWithTimeout({ timeMin: manilaInstant(startISO), timeMax: manilaInstant(endISO, "23:59:59") }),
-      supabase.from("daily_logs").select("log_date, time_blocks").gte("log_date", startISO).lte("log_date", endISO),
     ]);
     const map = {};
     const push = (ds, ev) => ds && (map[ds] = [...(map[ds] ?? []), ev]);
@@ -909,16 +906,6 @@ export default function Home() {
     // Timed events carry an "HH:MM" start, shown before the title and used to order the day.
     cal.forEach(
       (ev) => ev.title && push(isoDate(toManila(ev.start)), { t: "mtg", l: ev.title, ...(ev.allDay ? {} : { time: manilaHM(ev.start) }) })
-    );
-    // Time blocks scheduled onto a day (daily_logs.time_blocks), unless Google already has that event.
-    const have = new Set(cal.filter((ev) => ev.title && ev.start).map((ev) => `${ev.title}|${ev.start.getTime()}`));
-    (logs.data ?? []).forEach((row) =>
-      (Array.isArray(row.time_blocks) ? row.time_blocks : []).forEach((b) => {
-        if (!b?.label || !/^\d{2}:\d{2}/.test(b.time ?? "")) return;
-        const start = manilaInstant(row.log_date, `${b.time.slice(0, 5)}:00`);
-        if (have.has(`${b.label}|${start.getTime()}`)) return;
-        push(row.log_date, { t: "adm", l: b.label, time: b.time.slice(0, 5) });
-      })
     );
     const drops = loadWeeklyDrops();
     const weekDrops = days.flatMap((d) => (drops[isoDate(d)] ?? []).map((chip) => [isoDate(d), chip]));
@@ -960,18 +947,16 @@ export default function Home() {
 
   const loadDailyLog = useCallback(async () => {
     const today = isoDate(getManilaDate());
-    const [mitColumns, timeBlocks, mitDone, mitMeta, tasksCol] = await Promise.all([
+    const [mitColumns, mitDone, mitMeta, tasksCol] = await Promise.all([
       dailyLogsHasColumns("mit_1,mit_2,mit_3"),
-      dailyLogsHasColumns("time_blocks"),
       dailyLogsHasColumns("mit_1_done,mit_2_done,mit_3_done"),
       dailyLogsHasColumns("mit_meta"),
       dailyLogsHasColumns("tasks"),
     ]);
-    schema.current = { mitColumns, timeBlocks, mitDone, mitMeta, tasks: tasksCol };
+    schema.current = { mitColumns, mitDone, mitMeta, tasks: tasksCol };
     if (!mitDone) console.warn("[Home] daily_logs has no mit_N_done columns — MIT cross-outs won't persist until migration 0011 runs.");
     if (!mitMeta) console.warn("[Home] daily_logs has no mit_meta column — MIT properties won't persist until migration 0012 runs.");
     if (!mitColumns) console.warn("[Home] daily_logs has no mit_1/mit_2/mit_3 columns — using the mits jsonb array.");
-    if (!timeBlocks) console.warn("[Home] daily_logs has no time_blocks column — time blocks stay in this browser.");
 
     const response = await supabase.from("daily_logs").select("*").eq("log_date", today).maybeSingle();
     console.log("Loaded MITs from daily_logs:", response);
@@ -991,16 +976,6 @@ export default function Home() {
     setLogTasks(
       Array.isArray(row?.tasks) ? row.tasks.filter((t) => t && typeof t.text === "string" && t.text.trim()) : []
     );
-
-    if (timeBlocks) {
-      setBlocks(Array.isArray(row?.time_blocks) ? row.time_blocks : []);
-    } else {
-      try {
-        setBlocks(JSON.parse(localStorage.getItem(`mc_time_blocks_${today}`)) ?? []);
-      } catch {
-        setBlocks([]);
-      }
-    }
   }, []);
 
   const loadGrowth = useCallback(async () => {
@@ -1034,15 +1009,15 @@ export default function Home() {
         setHitlistError(e.message);
       }
     };
-    // GET /rest/v1/work_items?status=in.(open,in_progress)&type=eq.task&order=created_at.desc&limit=50
+    // GET /rest/v1/work_items?status=in.(open,in_progress)&type=eq.task&order=created_at.asc&limit=500
     const loadWorkItems = async () => {
       const { data, error } = await supabase
         .from("work_items")
         .select("id, title, created_at")
         .in("status", ["open", "in_progress"])
         .eq("type", "task")
-        .order("created_at", { ascending: false })
-        .limit(50);
+        .order("created_at", { ascending: true })
+        .limit(HITLIST_MAX);
       if (error) {
         console.warn("[Home] work_items hitlist failed:", error.message);
         return;
@@ -1150,22 +1125,6 @@ export default function Home() {
     else savedMitCount.current = next.length;
   }, []);
 
-  const persistBlocks = useCallback(async (next) => {
-    const sorted = [...next].sort((a, b) => a.time.localeCompare(b.time));
-    setBlocks(sorted);
-    const today = isoDate(getManilaDate());
-    if (schema.current.timeBlocks) {
-      const { error } = await supabase.from("daily_logs").upsert({ log_date: today, time_blocks: sorted }, { onConflict: "log_date" });
-      if (error) console.warn("[Home] saving time blocks failed:", error.message);
-    } else {
-      try {
-        localStorage.setItem(`mc_time_blocks_${today}`, JSON.stringify(sorted));
-      } catch {
-        /* storage unavailable — state only */
-      }
-    }
-  }, []);
-
   // Tasks typed on this page: saved as today's daily_logs.tasks
   // [{ id, text, done, createdAt }] (migration 0015).
   const persistLogTasks = useCallback(async (next) => {
@@ -1193,9 +1152,9 @@ export default function Home() {
     if (error) console.warn("[Home] work_items unavailable — hitlist task kept in local state only:", error.message);
   }, [persistLogTasks]);
 
-  // Hitlist as shown: ClickUp tasks first, then Mission Control work_items
-  // (deduped by title, ClickUp wins), each oldest first; today's typed tasks
-  // (minus any already present by title) go on top.
+  // Hitlist as shown: every ClickUp task and Mission Control work_item (deduped
+  // by title, ClickUp wins) plus today's typed tasks not already present by
+  // title, stalest first. Ties keep ClickUp, then Mission Control, then typed.
   const hitlistView = useMemo(() => {
     const byAge = (a, b) => b.age - a.age;
     const seen = new Set();
@@ -1215,7 +1174,7 @@ export default function Home() {
         age: Math.max(0, Math.floor((Date.now() - new Date(t.createdAt).getTime()) / 86400000)) || 0,
         local: true,
       }));
-    return [...local, ...clickup, ...mc];
+    return [...clickup, ...mc, ...local].sort(byAge);
   }, [hitlist, mcTasks, logTasks]);
 
   // ---- Cross-out (double click) --------------------------------------------------------
@@ -1227,7 +1186,27 @@ export default function Home() {
     );
     persistMits(mitsRef.current, nextState);
   };
-  const toggleBlockDone = (i) => persistBlocks(blocks.map((b, j) => (j === i ? { ...b, done: !b.done } : b)));
+  // Saves (or, with null, clears) a MIT's time, merged into its mit_meta entry.
+  // The time rides in the slot's state, so it moves with the MIT like done does.
+  const setMitTime = (i, time) => {
+    const nextState = mitStateRef.current.map((st, j) => {
+      if (j !== i) return st;
+      const { time: _old, ...rest } = st.meta ?? {};
+      return { ...st, meta: time ? { ...rest, time } : rest };
+    });
+    persistMits(mitsRef.current, nextState);
+  };
+  const [timeEdit, setTimeEdit] = useState(null);
+  // Display order: timed MITs by time, then untimed in their original order.
+  // The numbered circle keeps showing the slot (index + 1), not the position.
+  const mitOrder = mits
+    .map((_, i) => i)
+    .sort((a, b) => {
+      const ta = mitTime(mitState[a]);
+      const tb = mitTime(mitState[b]);
+      if (ta && tb) return ta.localeCompare(tb) || a - b;
+      return ta ? -1 : tb ? 1 : a - b;
+    });
   const setWeeklyDoneFor = (ds, label, done) => {
     setWeeklyDone((prev) => {
       const day = { ...(prev[ds] ?? {}) };
@@ -1273,17 +1252,6 @@ export default function Home() {
       fields: { ...pickFields(props), status: props.status ?? (done ? "Done" : "Open") },
       canDelete: Boolean(chip.local),
       deleteNote: chip.local ? null : "This chip comes from Supabase or Google Calendar — remove it at its source.",
-    });
-  };
-  const openBlockPanel = (i) => {
-    const b = blocks[i];
-    const props = loadTaskProps(b.label);
-    openPanel({
-      kind: "block",
-      index: i,
-      title: b.label,
-      source: `Time block · ${b.time}`,
-      fields: { ...pickFields(props), status: props.status ?? (b.done ? "Done" : "Open") },
     });
   };
   const openHitlistPanel = (t) => {
@@ -1387,7 +1355,7 @@ export default function Home() {
     const { status, notes, priority, ...rest } = fields;
     if (t.kind === "mit") {
       const next = mitsRef.current.map((l, i) => (i === t.index ? title : l));
-      const nextState = mitStateRef.current.map((st, i) => (i === t.index ? { done, meta: { ...fields } } : st));
+      const nextState = mitStateRef.current.map((st, i) => (i === t.index ? { done, meta: { ...st.meta, ...fields } } : st));
       await persistMits(next, nextState);
     } else if (t.kind === "week") {
       const rename = (l) => (l === t.chip.l ? title : l);
@@ -1405,10 +1373,6 @@ export default function Home() {
       if (title !== t.chip.l) setWeeklyDoneFor(t.ds, t.chip.l, false);
       setWeeklyDoneFor(t.ds, title, done);
       saveTaskProps(title, fields, t.chip.l);
-    } else if (t.kind === "block") {
-      const old = blocks[t.index];
-      await persistBlocks(blocks.map((b, i) => (i === t.index ? { ...b, label: title, done } : b)));
-      saveTaskProps(title, fields, old?.label);
     } else if (t.kind === "hitlist") {
       setHitlistMeta((prev) => ({ ...prev, [t.id]: { label: title, done, props: fields } }));
       if (t.local && title !== t.title) {
@@ -1446,7 +1410,7 @@ export default function Home() {
       saveTaskProps(`brewing:${t.id}`, { ...rest, priority });
     }
     // Due date → a chip on that day this week, or a blue dot on the month calendar.
-    const oldLabel = t.kind === "week" ? t.chip.l : t.kind === "block" ? blocks[t.index]?.label : t.title;
+    const oldLabel = t.kind === "week" ? t.chip.l : t.title;
     applyDueDate(title, fields.due_date, oldLabel);
     closePanel();
     // A due date + time also goes on the calendar (30-minute popup alert → iPhone).
@@ -1469,8 +1433,6 @@ export default function Home() {
       }
       setWeeklyDoneFor(t.ds, t.chip.l, false);
       deleteTaskProps(t.chip.l);
-    } else if (t.kind === "block") {
-      persistBlocks(blocks.filter((_, i) => i !== t.index));
     } else if (t.kind === "hitlist") {
       persistLogTasks(logTasksRef.current.filter((x) => x.id !== t.id));
     } else if (t.kind === "crosshairs") {
@@ -1565,7 +1527,6 @@ export default function Home() {
   };
   const completeRitual = async ({ feeling, energy, gratitude }) => {
     dismissRitual();
-    setRitualDone(true);
     try {
       await checkIn.submit({
         energyLevel: energy == null ? null : energy + 1,
@@ -1807,7 +1768,7 @@ export default function Home() {
     setTaskDots(dots);
   };
 
-  // ---- MITs / hitlist / time blocks drag & drop ---------------------------------------
+  // ---- MITs / hitlist drag & drop ---------------------------------------
   const [overList, setOverList] = useState(null);
   const listDragProps = (name, onDrop) => ({
     onDragOver: (e) => {
@@ -1841,52 +1802,6 @@ export default function Home() {
     persistMits(mits.filter((m) => m !== lb));
     addToHitlist(lb);
   };
-  const dropOnBlocks = (lb, src) => {
-    if (!lb) return;
-    if (src === "mit" && mits.includes(lb)) persistMits(mits.filter((m) => m !== lb));
-    const now = getManilaDate();
-    const next = Math.ceil((now.getHours() * 60 + now.getMinutes()) / 30) * 30;
-    persistBlocks([...blocks, { time: `${pad(Math.floor(next / 60) % 24)}:${pad(next % 60)}`, label: lb }]);
-  };
-
-  const [tbTime, setTbTime] = useState("15:00");
-  const [tbLabel, setTbLabel] = useState("");
-  const tbLabelRef = useRef(null);
-  const addTimeBlock = () => {
-    const l = tbLabel.trim();
-    if (!tbTime || !l) return;
-    persistBlocks([...blocks, { time: tbTime, label: l }]);
-    setTbLabel("");
-  };
-  const nowMin = (() => {
-    const n = getManilaDate();
-    return n.getHours() * 60 + n.getMinutes();
-  })();
-
-  // ---- Pomodoro -----------------------------------------------------------------------
-  const [pomS, setPomS] = useState(POM_TOTAL);
-  const [pomR, setPomR] = useState(false);
-  useEffect(() => {
-    if (!pomR) return;
-    const id = setInterval(() => {
-      setPomS((s) => {
-        if (s <= 1) {
-          setPomR(false);
-          return POM_TOTAL;
-        }
-        return s - 1;
-      });
-    }, 1000);
-    return () => clearInterval(id);
-  }, [pomR]);
-  const resetPom = () => {
-    setPomR(false);
-    setPomS(POM_TOTAL);
-  };
-
-  // ---- Shutdown -----------------------------------------------------------------------
-  const [shut, setShut] = useState([false, false, false, false, false]);
-  const shutCount = shut.filter(Boolean).length;
 
   // ---- Zone reorder -------------------------------------------------------------------
   const [zoneOrder, setZoneOrder] = useState(loadZoneOrder);
@@ -2017,6 +1932,9 @@ export default function Home() {
 
   // ---- Zones --------------------------------------------------------------------------
   const staleCount = hitlistView.filter((t) => t.age > 14).length;
+  const hitlistShown = hitlistView.filter((t) =>
+    hitlistFilter === "stale" ? t.age > 14 : hitlistFilter === "clickup" ? t.source === "clickup" : true
+  );
 
   const zones = {
     pulse: (
@@ -2161,194 +2079,156 @@ export default function Home() {
       <div key="focus" {...zoneProps("focus")}>
         {zoneHead("focus", "Focus engine")}
         <div className="focus-hero">
-          <div className="focus-grid">
-            <div className="focus-left">
-              <div className="focus-panel">
-                <div className="fp-head">
-                  <span className="fp-title">
-                    <Icon>{ICONS.list}</Icon>Most important tasks <span style={{ color: "var(--t4)", fontWeight: 500 }}>({mits.length}/3)</span>
-                  </span>
-                  <span className="fp-action" style={{ fontSize: 10, color: "var(--t4)" }}>drag to schedule →</span>
-                </div>
-                <div className={`mit-drop${overList === "mits" ? " drag-over-list" : ""}`} {...listDragProps("mits", dropOnMits)}>
+          <div className="focus-panel">
+            <div className="fp-head">
+              <span className="fp-title">
+                <Icon>{ICONS.list}</Icon>Most important tasks <span style={{ color: "var(--t4)", fontWeight: 500 }}>({mits.length}/3)</span>
+              </span>
+              <span className="fp-action" style={{ fontSize: 10, color: "var(--t4)" }}>drag to schedule →</span>
+            </div>
+            <div className={`mit-drop${overList === "mits" ? " drag-over-list" : ""}`} {...listDragProps("mits", dropOnMits)}>
                   {mits.length === 0 ? (
                     <div className="mit-empty">No MITs yet. Use the task bar above.</div>
                   ) : (
-                    mits.map((m, i) => (
-                      <div
-                        key={`${i}-${m}`}
-                        className={`mit-row${mitState[i]?.done ? " mit-done" : ""}`}
-                        {...clickOrDouble(() => openMitPanel(i), () => toggleMitDone(i))}
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData("text/plain", m);
-                          e.dataTransfer.setData("source", "mit");
-                        }}
-                      >
-                        <div className="mit-n">{i + 1}</div>
-                        <div className="mit-t">{m}</div>
-                        <button
-                          className="mit-del"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            persistMits(mits.filter((_, idx) => idx !== i));
+                    mitOrder.map((i) => {
+                      const m = mits[i];
+                      const time = mitTime(mitState[i]);
+                      const editing = timeEdit === i;
+                      return (
+                        <div
+                          key={`${i}-${m}`}
+                          className={`mit-row${mitState[i]?.done ? " mit-done" : ""}`}
+                          {...clickOrDouble(() => openMitPanel(i), () => toggleMitDone(i))}
+                          draggable={!editing}
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData("text/plain", m);
+                            e.dataTransfer.setData("source", "mit");
                           }}
-                          onDoubleClick={(e) => e.stopPropagation()}
                         >
-                          ✕
-                        </button>
-                      </div>
-                    ))
+                          <div className="mit-n">{i + 1}</div>
+                          <div className="mit-t">{m}</div>
+                          {editing ? (
+                            <span className="mit-tm-edit" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="time"
+                                autoFocus
+                                defaultValue={time ?? ""}
+                                onChange={(e) => e.target.value && setMitTime(i, e.target.value)}
+                                onBlur={(e) => {
+                                  if (e.target.value && e.target.value !== time) setMitTime(i, e.target.value);
+                                  setTimeEdit(null);
+                                }}
+                                onKeyDown={(e) => (e.key === "Enter" || e.key === "Escape") && e.currentTarget.blur()}
+                              />
+                              {time && (
+                                <button
+                                  className="mit-tm-x"
+                                  aria-label="Clear time"
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => {
+                                    setMitTime(i, null);
+                                    setTimeEdit(null);
+                                  }}
+                                >
+                                  ✕
+                                </button>
+                              )}
+                            </span>
+                          ) : time ? (
+                            <button
+                              className="mit-tm"
+                              title="Change time"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setTimeEdit(i);
+                              }}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                            >
+                              {time}
+                            </button>
+                          ) : (
+                            <button
+                              className="mit-clock"
+                              title="Set a time"
+                              aria-label="Set a time"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setTimeEdit(i);
+                              }}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                            >
+                              <Icon>{ICONS.clock}</Icon>
+                            </button>
+                          )}
+                          <button
+                            className="mit-del"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              persistMits(mits.filter((_, idx) => idx !== i));
+                            }}
+                            onDoubleClick={(e) => e.stopPropagation()}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      );
+                    })
                   )}
-                </div>
-                <div className="mit-foot">
-                  <svg viewBox="0 0 24 24">{ICONS.pin}</svg>Suggested by Claude from open items · Drag to Time Blocks or Weekly Plan to schedule
-                </div>
-              </div>
-              <div className="fp-divider"></div>
-              <div className="focus-panel">
-                <div className="fp-head">
-                  <span className="fp-title"><Icon>{ICONS.book}</Icon>Learning Hub</span>
-                  <span className="fp-action" onClick={() => navigate("/learning-hub")}>Continue →</span>
-                </div>
-                <div className="hub-body hub2">
-                  {hubCard ? (
-                    <>
-                      <div className="hub2-head">
-                        {hubCard.coverUrl ? (
-                          <img className="hub2-cover" src={hubCard.coverUrl} alt="" />
-                        ) : (
-                          <div className="hub2-cover" style={{ background: hubCard.color }}>{hubCard.initial}</div>
-                        )}
-                        <div className="hub2-titles">
-                          <div className="hub2-title">{hubCard.title}</div>
-                          {hubCard.author && <div className="hub2-author">{hubCard.author}</div>}
-                        </div>
-                      </div>
-                      {hubCard.takeaway.length > 0 && (
-                        <div className="hub2-takeaway">
-                          {hubCard.takeaway.map((t, i) => <p key={i}>{t}</p>)}
-                        </div>
-                      )}
-                      {hubCard.application.length > 0 && (
-                        <div className="hub2-app">
-                          {hubCard.application.map((t, i) => <p key={i}>{t}</p>)}
-                        </div>
-                      )}
-                      <div className="hub2-foot">
-                        <div className="hub2-bar"><div className="hub2-fill" style={{ width: `${topic?.progress_percent ?? 0}%` }}></div></div>
-                        <span className="hub2-streak">🔥 {topic?.current_streak ?? 0}-day streak</span>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="hub-book">No active learning topic.</div>
-                  )}
-                </div>
-              </div>
             </div>
-
-            <div className="focus-right">
+            <div className="mit-foot">
+              <svg viewBox="0 0 24 24">{ICONS.pin}</svg>Suggested by Claude from open items · Drag to Weekly Plan to schedule
+            </div>
+          </div>
+          <div className="fp-divider"></div>
+          <div className="focus-split">
+            <div className="focus-panel focus-split-l">
               <div className="fp-head">
-                <span className="fp-title"><Icon>{ICONS.clock}</Icon>Time blocks</span>
-                <span className="fp-action" onClick={() => tbLabelRef.current?.focus()}>+ Add</span>
+                <span className="fp-title"><Icon>{ICONS.book}</Icon>Learning Hub</span>
+                <span className="fp-action" onClick={() => navigate("/learning-hub")}>Continue →</span>
               </div>
-              <div className={`tb-area${overList === "blocks" ? " drag-over-list" : ""}`} {...listDragProps("blocks", dropOnBlocks)}>
-                {blocks.length === 0 ? (
-                  <div className="tb-emp">Drop MITs or Hitlist tasks here,<br />or use + Add below.</div>
-                ) : (
-                  blocks.map((b, i) => {
-                    const [h, m] = b.time.split(":").map(Number);
-                    const act = Math.abs(h * 60 + m - nowMin) < 60;
-                    return (
-                      <div
-                        key={i}
-                        className={`tb-row${act ? " act" : ""}${b.done ? " tb-done" : ""}`}
-                        {...clickOrDouble(() => openBlockPanel(i), () => toggleBlockDone(i))}
-                      >
-                        <span className="tb-tm">{b.time}</span>
-                        <span className="tb-nm">{b.label}</span>
-                        {act && <span className="tb-now">Now</span>}
+              <div className="hub-body hub2">
+                {hubCard ? (
+                  <>
+                    <div className="hub2-head">
+                      {hubCard.coverUrl ? (
+                        <img className="hub2-cover" src={hubCard.coverUrl} alt="" />
+                      ) : (
+                        <div className="hub2-cover" style={{ background: hubCard.color }}>{hubCard.initial}</div>
+                      )}
+                      <div className="hub2-titles">
+                        <div className="hub2-title">{hubCard.title}</div>
+                        {hubCard.author && <div className="hub2-author">{hubCard.author}</div>}
                       </div>
-                    );
-                  })
+                    </div>
+                    {hubCard.takeaway.length > 0 && (
+                      <div className="hub2-takeaway">
+                        {hubCard.takeaway.map((t, i) => <p key={i}>{t}</p>)}
+                      </div>
+                    )}
+                    {hubCard.application.length > 0 && (
+                      <div className="hub2-app">
+                        {hubCard.application.map((t, i) => <p key={i}>{t}</p>)}
+                      </div>
+                    )}
+                    <div className="hub2-foot">
+                      <div className="hub2-bar"><div className="hub2-fill" style={{ width: `${topic?.progress_percent ?? 0}%` }}></div></div>
+                      <span className="hub2-streak">🔥 {topic?.current_streak ?? 0}-day streak</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="hub-book">No active learning topic.</div>
                 )}
               </div>
-              <div className="tb-add">
-                <input type="time" value={tbTime} onChange={(e) => setTbTime(e.target.value)} />
-                <input
-                  ref={tbLabelRef}
-                  type="text"
-                  placeholder="Block label…"
-                  value={tbLabel}
-                  onChange={(e) => setTbLabel(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && addTimeBlock()}
-                />
-                <button onClick={addTimeBlock}>Add</button>
-              </div>
-              <div className="pom">
-                <div className="pom-ring-wrap">
-                  <svg className="pom-ring-svg" viewBox="0 0 44 44">
-                    <circle className="pom-ring-bg" cx="22" cy="22" r="19" />
-                    <circle
-                      className={`pom-ring-fg${pomR ? " running" : ""}`}
-                      cx="22"
-                      cy="22"
-                      r="19"
-                      strokeDasharray="119.4 119.4"
-                      strokeDashoffset="0"
-                      style={{ strokeDasharray: `${CIRC} ${CIRC}`, strokeDashoffset: CIRC * (1 - pomS / POM_TOTAL) }}
-                    />
-                  </svg>
-                  <div className="pom-time">{pad(Math.floor(pomS / 60))}:{pad(pomS % 60)}</div>
-                </div>
-                <div className="pom-info">
-                  <div className="pom-label">Pomodoro — Focus</div>
-                  <div className="pom-sub">Select an MIT to link</div>
-                </div>
-                <div className="pom-btns">
-                  <button className={pomR ? "pom-btn" : "pom-btn go"} onClick={() => setPomR((r) => !r)}>{pomR ? "Pause" : "Start"}</button>
-                  <button className="pom-btn" onClick={resetPom}>Reset</button>
-                  <button className="pom-music" onClick={() => window.open(LOFI_URL, "_blank", "noopener")}>🎵 Lofi</button>
-                </div>
-              </div>
-              <div className="shut" style={shutCount === 5 ? { display: "none" } : undefined}>
-                <div className="shut-hdr">Shutdown Ritual <span className="shut-count">{shutCount}/5</span></div>
-                <div className="shut-items">
-                  {SHUTDOWN_ITEMS.map((label, i) => (
-                    <label key={label} className="shut-item">
-                      <input
-                        type="checkbox"
-                        checked={shut[i]}
-                        onChange={() => setShut((s) => s.map((v, j) => (j === i ? !v : v)))}
-                      />{" "}
-                      {label}
-                    </label>
-                  ))}
-                </div>
-              </div>
-              <div className="shut-done" style={shutCount === 5 ? { display: "block" } : undefined}>
-                <div className="shut-done-icon">🎉</div>
-                <div className="shut-done-text">Success! Enjoy the rest of your day, {firstName}.</div>
-                <div className="shut-done-sub">All checks complete. Work is closed. Tomorrow is planned.</div>
-              </div>
             </div>
-          </div>
-        </div>
-      </div>
-    ),
-
-    crosshairs: (
-      <div key="crosshairs" {...zoneProps("crosshairs")}>
-        {zoneHead("crosshairs", "Crosshairs", true)}
-        <div className="card">
-          <div className="ch">
-            <span className="ch-t" style={{ color: "var(--purple)" }}><Icon>{ICONS.target}</Icon>Crosshairs</span>
-            <span className="ch-a pur" onClick={() => navigate("/crosshairs")}>+ Add</span>
-          </div>
-          {targets.length === 0 && <div className="mit-empty">No targets yet.</div>}
-          {featuredTarget && (() => {
-            const s = PRIORITY_STYLE[featuredTarget.priority] ?? PRIORITY_STYLE.Low;
-            return (
+            <div className="focus-panel">
+              <div className="fp-head">
+                <span className="fp-title" style={{ color: "var(--purple)" }}><Icon>{ICONS.target}</Icon>Crosshairs</span>
+                <span className="fp-action" style={{ color: "var(--purple)" }} onClick={() => navigate("/crosshairs")}>+ Add</span>
+              </div>
+              {targets.length === 0 && <div className="mit-empty">No targets yet.</div>}
+              {featuredTarget && (() => {
+                const s = PRIORITY_STYLE[featuredTarget.priority] ?? PRIORITY_STYLE.Low;
+                return (
               <div className="xh-feat">
                 <div className="xh-feat-label">Today's target</div>
                 <div className="xh-feat-name" onClick={() => openCrosshairsPanel(featuredTarget)}>{featuredTarget.name}</div>
@@ -2388,19 +2268,21 @@ export default function Home() {
                   </div>
                 )}
               </div>
-            );
-          })()}
-          {targets.filter((t) => t.id !== featuredTarget?.id).slice(0, GROWTH_ROWS - (featuredTarget ? 1 : 0)).map((t) => {
-            const s = PRIORITY_STYLE[t.priority] ?? PRIORITY_STYLE.Low;
-            return (
+                );
+              })()}
+              {targets.filter((t) => t.id !== featuredTarget?.id).slice(0, GROWTH_ROWS - (featuredTarget ? 1 : 0)).map((t) => {
+                const s = PRIORITY_STYLE[t.priority] ?? PRIORITY_STYLE.Low;
+                return (
               <div key={t.id} className="xh-row" onClick={() => openCrosshairsPanel(t)}>
                 <div className="xh-dot" style={{ background: s.dot }}></div>
                 <div className="xh-n">{t.name}</div>
                 <span className={`bdg ${s.bdg}`}>{s.label}</span>
                 <span className="xh-ago">{t.last_touchpoint_date ? (daysAgo(t.last_touchpoint_date) <= 0 ? "today" : `${daysAgo(t.last_touchpoint_date)}d ago`) : "never"}</span>
               </div>
-            );
-          })}
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
     ),
@@ -2408,15 +2290,27 @@ export default function Home() {
     hitlist: (
       <div key="hitlist" {...zoneProps("hitlist")}>
         {zoneHead("hitlist", "Hitlist")}
-        <div className="card">
-          <div className="ch">
-            <span className="ch-t"><Icon>{ICONS.list}</Icon>Hitlist</span>
-            <span className="bdg bdg-r" style={{ marginRight: 6 }}>{staleCount} stale</span>
-            <span className="ch-a" onClick={() => window.open(`https://app.clickup.com/${CLICKUP_WORKSPACE_ID}/home`, "_blank", "noopener")}>ClickUp ↗</span>
+        <div className="card hl-card">
+          <div className="hl-top">
+            <div className="ch">
+              <span className="ch-t"><Icon>{ICONS.list}</Icon>Hitlist</span>
+              <span className="bdg bdg-r" style={{ marginRight: 6 }}>{staleCount} stale</span>
+              <span className="ch-a" onClick={() => window.open(`https://app.clickup.com/${CLICKUP_WORKSPACE_ID}/home`, "_blank", "noopener")}>ClickUp ↗</span>
+            </div>
+            <div className="hl-count">Showing {hitlistShown.length} {hitlistShown.length === 1 ? "task" : "tasks"}</div>
+            <div className="hl-filters">
+              {[["all", "All"], ["stale", "Stale only"], ["clickup", "ClickUp only"]].map(([id, label]) => (
+                <button key={id} className={`hl-chip${hitlistFilter === id ? " on" : ""}`} onClick={() => setHitlistFilter(id)}>{label}</button>
+              ))}
+            </div>
           </div>
           <div className={`bl-area${overList === "hitlist" ? " drag-over-list" : ""}`} {...listDragProps("hitlist", dropOnHitlist)}>
-            {hitlistView.length === 0 && <div className="mit-empty">{hitlistError ? "ClickUp unavailable." : "Nothing on the hitlist."}</div>}
-            {hitlistView.slice(0, GROWTH_ROWS).map((t) => {
+            {hitlistShown.length === 0 && (
+              <div className="mit-empty">
+                {hitlistView.length ? "No tasks match this filter." : hitlistError ? "ClickUp unavailable." : "Nothing on the hitlist."}
+              </div>
+            )}
+            {hitlistShown.map((t) => {
               const color = t.age > 14 ? "var(--red)" : t.age >= 7 ? "var(--orange)" : "var(--t4)";
               return (
                 <div
@@ -2601,7 +2495,7 @@ export default function Home() {
       <MobileNav />
 
       <div className="shell">
-        <Sidebar fullName={fullName} ritualDone={ritualDone || checkIn.isComplete} />
+        <Sidebar fullName={fullName} />
 
         <div className="main">
           <div className="topbar">
