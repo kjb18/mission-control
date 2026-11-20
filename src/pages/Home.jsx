@@ -185,9 +185,40 @@ function sentences(text) {
 const RITUAL_KEY = "mc_morning_dismissed";
 const ZONE_ORDER_KEY = "mc_zone_order";
 const WEEKLY_DROPS_KEY = "mc_weekly_drops";
-const DEFAULT_ZONE_ORDER = ["pulse", "weekly", "focus", "hitlist", "brewing", "calendar"];
-// These two sit side by side when adjacent (2/3 + 1/3); alone they grow to full width.
-const THIRD_ZONES = ["hitlist", "brewing"];
+const DEFAULT_ZONE_ORDER = ["pulse", "weekly", "work", "focus", "calendar"];
+// Zones from earlier layouts. Their content now lives in the Today row ("work")
+// or the Focus Engine; a saved order naming them is migrated in loadZoneOrder.
+const RETIRED_ZONES = ["crosshairs", "hitlist", "brewing", "growth"];
+// Today row: three panels, reorderable (mc_row_order) with width presets (mc_work_widths).
+const ROW_ORDER_KEY = "mc_row_order";
+const WIDTHS_KEY = "mc_work_widths";
+const ROW_PANELS = ["mit", "hitlist", "brewing"];
+const WIDTH_PRESETS = {
+  balanced: { label: "Balanced", flex: { mit: 36, hitlist: 40, brewing: 24 } },
+  equal: { label: "Equal", flex: { mit: 1, hitlist: 1, brewing: 1 } },
+  "hitlist-wide": { label: "Hitlist wide", flex: { mit: 25, hitlist: 50, brewing: 25 } },
+};
+function loadRowOrder() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ROW_ORDER_KEY));
+    const valid =
+      Array.isArray(saved) &&
+      saved.length === ROW_PANELS.length &&
+      new Set(saved).size === ROW_PANELS.length &&
+      saved.every((id) => ROW_PANELS.includes(id));
+    return valid ? saved : ROW_PANELS;
+  } catch {
+    return ROW_PANELS;
+  }
+}
+function loadWidthPreset() {
+  try {
+    const saved = localStorage.getItem(WIDTHS_KEY);
+    return saved in WIDTH_PRESETS ? saved : "balanced";
+  } catch {
+    return "balanced";
+  }
+}
 // The weekly plan is frozen in the second slot; only the other zones reorder.
 const FIXED_ZONE = "weekly";
 const FIXED_ZONE_INDEX = 1;
@@ -237,12 +268,22 @@ function loadZoneOrder() {
   try {
     const saved = JSON.parse(localStorage.getItem(ZONE_ORDER_KEY));
     if (!Array.isArray(saved)) return DEFAULT_ZONE_ORDER;
-    // The old combined "growth" zone becomes its cards, in place. A saved
-    // "crosshairs" zone is dropped (it now lives inside the Focus Engine); the
-    // filter against DEFAULT_ZONE_ORDER removes it and keeps the rest in order.
-    const expanded = saved.flatMap((id) => (id === "growth" ? THIRD_ZONES : [id]));
-    const valid = [...new Set(expanded)].filter((id) => DEFAULT_ZONE_ORDER.includes(id));
-    return withFixedZone([...valid, ...DEFAULT_ZONE_ORDER.filter((id) => !valid.includes(id))]);
+    // Retired zones are dropped; the Today row ("work") takes the slot of the
+    // first one found, or goes directly after the weekly plan when none was saved.
+    const order = [];
+    saved.forEach((id) => {
+      if (RETIRED_ZONES.includes(id)) {
+        if (!order.includes("work")) order.push("work");
+      } else if (DEFAULT_ZONE_ORDER.includes(id) && !order.includes(id)) {
+        order.push(id);
+      }
+    });
+    if (!order.includes("work")) {
+      const w = order.indexOf(FIXED_ZONE);
+      order.splice(w < 0 ? order.length : w + 1, 0, "work");
+    }
+    DEFAULT_ZONE_ORDER.forEach((id) => !order.includes(id) && order.push(id));
+    return withFixedZone(order);
   } catch {
     return DEFAULT_ZONE_ORDER;
   }
@@ -395,6 +436,8 @@ const ICONS = {
   sparkle: <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z" />,
   chevL: <polyline points="15 18 9 12 15 6" />,
   chevR: <polyline points="9 18 15 12 9 6" />,
+  chevU: <polyline points="18 15 12 9 6 15" />,
+  chevD: <polyline points="6 9 12 15 18 9" />,
   compass: (<><circle cx="12" cy="12" r="10" /><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" /></>),
 };
 
@@ -455,6 +498,23 @@ function DragHandle({ visible }) {
 
 // Inner drop targets ignore zone drags so the zone reorder owns those.
 const isZoneDrag = (e) => e.dataTransfer.types.includes("zone-drag");
+// A Today-row panel being repositioned (dragged by its header).
+const isPanelDrag = (e) => e.dataTransfer.types.includes("work-panel");
+// Layout drags (zones, panels) never land on task drop targets.
+const isLayoutDrag = (e) => isZoneDrag(e) || isPanelDrag(e);
+
+function PanelGrip() {
+  return (
+    <svg className="wp-grip" viewBox="0 0 10 24" aria-hidden="true">
+      <circle cx="3" cy="5" r="1.4" fill="currentColor" />
+      <circle cx="3" cy="12" r="1.4" fill="currentColor" />
+      <circle cx="3" cy="19" r="1.4" fill="currentColor" />
+      <circle cx="7" cy="5" r="1.4" fill="currentColor" />
+      <circle cx="7" cy="12" r="1.4" fill="currentColor" />
+      <circle cx="7" cy="19" r="1.4" fill="currentColor" />
+    </svg>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Sidebar
@@ -739,6 +799,7 @@ export default function Home() {
   logTasksRef.current = logTasks;
   const [hitlistError, setHitlistError] = useState(null);
   const [hitlistFilter, setHitlistFilter] = useState("all"); // "all" | "stale" | "clickup"
+  const [hitlistSyncedAt, setHitlistSyncedAt] = useState(null);
   // Hitlist edits made in the panel: { [id]: { done, label, props } }. ClickUp
   // tasks aren't written back, so these live in component state.
   const [hitlistMeta, setHitlistMeta] = useState({});
@@ -1032,6 +1093,7 @@ export default function Home() {
       );
     };
     await Promise.allSettled([loadClickUp(), loadWorkItems()]);
+    setHitlistSyncedAt(new Date());
   }, []);
 
   // Re-fetch both hitlist sources every 5 minutes.
@@ -1769,24 +1831,16 @@ export default function Home() {
   };
 
   // ---- MITs / hitlist drag & drop ---------------------------------------
+  // Task drops onto a Today-row panel (MIT or Hitlist); the panel handlers in
+  // workPanel() route here for every drag that isn't a zone or panel move.
   const [overList, setOverList] = useState(null);
-  const listDragProps = (name, onDrop) => ({
-    onDragOver: (e) => {
-      if (isZoneDrag(e)) return;
-      e.preventDefault();
-      setOverList(name);
-    },
-    onDragLeave: () => setOverList(null),
-    onDrop: (e) => {
-      if (isZoneDrag(e)) return;
-      e.preventDefault();
-      setOverList(null);
-      onDrop(e.dataTransfer.getData("text/plain"), e.dataTransfer.getData("source"));
-    },
-  });
 
   const dropOnMits = (lb, src) => {
-    if (!lb || mits.length >= 3 || mits.includes(lb)) return;
+    if (!lb || src === "mit" || mits.includes(lb)) return;
+    if (mits.length >= 3) {
+      showCalToast("MITs are full, finish or demote one first.", false);
+      return;
+    }
     persistMits([...mits, lb]);
     // A chip taken off the calendar leaves mc_weekly_drops too, so it can't reappear.
     if (src === "week") removeLocalChip(lb);
@@ -1813,10 +1867,12 @@ export default function Home() {
   const zoneProps = (id) => ({
     "data-zone-id": id,
     draggable: true,
-    className: `zone-wrap${THIRD_ZONES.includes(id) ? " zone-third" : ""}${draggingZone === id ? " dragging" : ""}`,
+    className: `zone-wrap${draggingZone === id ? " dragging" : ""}`,
     onMouseEnter: () => setHoverZone(id),
     onMouseLeave: () => setHoverZone((z) => (z === id ? null : z)),
     onDragStart: (e) => {
+      // Panel headers and the task rows inside panels have their own drags.
+      if (e.target.closest?.(".work-panel")) return;
       if (e.target.classList?.contains("mit-row") || e.target.classList?.contains("bl-row")) return;
       dragZoneRef.current = id;
       setDraggingZone(id);
@@ -1873,6 +1929,156 @@ export default function Home() {
         </div>
       </>
     );
+
+  // ---- Today row: MIT | Hitlist | Brewing panels ----------------------------------------
+  const [rowOrder, setRowOrder] = useState(loadRowOrder);
+  const [widthPreset, setWidthPreset] = useState(loadWidthPreset);
+  const [draggingPanel, setDraggingPanel] = useState(null);
+  // Insertion line while a panel is dragged: { id, side: "before" | "after" }.
+  const [panelInsert, setPanelInsert] = useState(null);
+  const dragPanelRef = useRef(null);
+  // HTML5 drag and drop is unreliable on touch, so phones reorder with chevrons.
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia?.("(max-width: 768px)").matches ?? false);
+  useEffect(() => {
+    const mq = window.matchMedia?.("(max-width: 768px)");
+    if (!mq) return;
+    const on = () => setIsMobile(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+
+  const chooseWidthPreset = (key) => {
+    setWidthPreset(key);
+    try {
+      localStorage.setItem(WIDTHS_KEY, key);
+    } catch {
+      /* ignore */
+    }
+  };
+  const saveRowOrder = (next) => {
+    setRowOrder(next);
+    try {
+      localStorage.setItem(ROW_ORDER_KEY, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+  };
+  const movePanel = (from, to, side) => {
+    if (from === to || !ROW_PANELS.includes(from)) return;
+    const rest = rowOrder.filter((p) => p !== from);
+    const at = rest.indexOf(to);
+    if (at < 0) return;
+    rest.splice(side === "before" ? at : at + 1, 0, from);
+    saveRowOrder(rest);
+  };
+  const shiftPanel = (id, delta) => {
+    const i = rowOrder.indexOf(id);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= rowOrder.length) return;
+    const next = [...rowOrder];
+    [next[i], next[j]] = [next[j], next[i]];
+    saveRowOrder(next);
+  };
+  const clearPanelDrag = () => {
+    dragPanelRef.current = null;
+    setDraggingPanel(null);
+    setPanelInsert(null);
+  };
+  const panelSide = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return e.clientX < r.left + r.width / 2 ? "before" : "after";
+  };
+
+  // One panel of the Today row. Only the header is draggable (task rows in the
+  // body have their own drags). The panel handles two kinds of drop: a panel
+  // move (dataTransfer type "work-panel") and, when taskDrop is given, a task
+  // dropped from another list — the same drop the old list areas accepted.
+  const workPanel = (id, { title, extra, sub, body, foot, taskDrop }) => {
+    const idx = rowOrder.indexOf(id);
+    const ins = panelInsert?.id === id ? panelInsert.side : null;
+    const cls = [
+      "work-panel",
+      draggingPanel === id && "wp-dragging",
+      ins === "before" && "wp-ins-l",
+      ins === "after" && "wp-ins-r",
+      taskDrop && overList === taskDrop.name && "drag-over-list",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return (
+      <section
+        key={id}
+        className={cls}
+        data-panel-id={id}
+        style={{ flex: `${WIDTH_PRESETS[widthPreset].flex[id]} 1 0` }}
+        onDragOver={(e) => {
+          if (isZoneDrag(e)) return;
+          if (isPanelDrag(e)) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            const side = dragPanelRef.current === id ? null : panelSide(e);
+            setPanelInsert((prev) => (!side ? null : prev?.id === id && prev.side === side ? prev : { id, side }));
+            return;
+          }
+          if (!taskDrop) return;
+          e.preventDefault();
+          setOverList(taskDrop.name);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget)) return;
+          setPanelInsert((p) => (p?.id === id ? null : p));
+          if (taskDrop) setOverList((n) => (n === taskDrop.name ? null : n));
+        }}
+        onDrop={(e) => {
+          if (isZoneDrag(e)) return;
+          if (isPanelDrag(e)) {
+            e.preventDefault();
+            e.stopPropagation();
+            const from = e.dataTransfer.getData("work-panel") || dragPanelRef.current;
+            const side = panelSide(e);
+            clearPanelDrag();
+            movePanel(from, id, side);
+            return;
+          }
+          if (!taskDrop) return;
+          e.preventDefault();
+          setOverList(null);
+          taskDrop.onDrop(e.dataTransfer.getData("text/plain"), e.dataTransfer.getData("source"));
+        }}
+      >
+        <header
+          className="wp-head"
+          draggable={!isMobile}
+          onDragStart={(e) => {
+            e.stopPropagation();
+            e.dataTransfer.setData("work-panel", id);
+            e.dataTransfer.effectAllowed = "move";
+            const panelEl = e.currentTarget.closest(".work-panel");
+            if (panelEl) e.dataTransfer.setDragImage(panelEl, 24, 16);
+            dragPanelRef.current = id;
+            // Deferred so the drag image is captured before the panel fades.
+            setTimeout(() => setDraggingPanel(id), 0);
+          }}
+          onDragEnd={clearPanelDrag}
+        >
+          <PanelGrip />
+          <span className="wp-title">{title}</span>
+          {extra}
+          <span className="wp-move">
+            <button type="button" aria-label="Move up" disabled={idx <= 0} onClick={() => shiftPanel(id, -1)}>
+              <svg viewBox="0 0 24 24">{ICONS.chevU}</svg>
+            </button>
+            <button type="button" aria-label="Move down" disabled={idx >= rowOrder.length - 1} onClick={() => shiftPanel(id, 1)}>
+              <svg viewBox="0 0 24 24">{ICONS.chevD}</svg>
+            </button>
+          </span>
+        </header>
+        {sub}
+        <div className="wp-body">{body}</div>
+        <div className="wp-foot">{foot}</div>
+      </section>
+    );
+  };
 
   // ---- Topbar brief -------------------------------------------------------------------
   const brief = useMemo(() => {
@@ -1935,6 +2141,190 @@ export default function Home() {
   const hitlistShown = hitlistView.filter((t) =>
     hitlistFilter === "stale" ? t.age > 14 : hitlistFilter === "clickup" ? t.source === "clickup" : true
   );
+
+  const panels = {
+    mit: () =>
+      workPanel("mit", {
+        title: (
+          <>
+            Most important tasks <span className="wp-count">({mits.length}/3)</span>
+          </>
+        ),
+        taskDrop: { name: "mits", onDrop: dropOnMits },
+        body: (
+          <>
+            {mits.length === 0 ? (
+              <div className="mit-empty">No MITs yet. Use the task bar above.</div>
+            ) : (
+              mitOrder.map((i) => {
+                const m = mits[i];
+                const time = mitTime(mitState[i]);
+                const editing = timeEdit === i;
+                return (
+                  <div
+                    key={`${i}-${m}`}
+                    className={`mit-row${mitState[i]?.done ? " mit-done" : ""}`}
+                    {...clickOrDouble(() => openMitPanel(i), () => toggleMitDone(i))}
+                    draggable={!editing}
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData("text/plain", m);
+                      e.dataTransfer.setData("source", "mit");
+                    }}
+                  >
+                    <div className="mit-n">{i + 1}</div>
+                    <div className="mit-t">{m}</div>
+                    {editing ? (
+                      <span className="mit-tm-edit" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="time"
+                          autoFocus
+                          defaultValue={time ?? ""}
+                          onChange={(e) => e.target.value && setMitTime(i, e.target.value)}
+                          onBlur={(e) => {
+                            if (e.target.value && e.target.value !== time) setMitTime(i, e.target.value);
+                            setTimeEdit(null);
+                          }}
+                          onKeyDown={(e) => (e.key === "Enter" || e.key === "Escape") && e.currentTarget.blur()}
+                        />
+                        {time && (
+                          <button
+                            className="mit-tm-x"
+                            aria-label="Clear time"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setMitTime(i, null);
+                              setTimeEdit(null);
+                            }}
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </span>
+                    ) : time ? (
+                      <button
+                        className="mit-tm"
+                        title="Change time"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setTimeEdit(i);
+                        }}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                      >
+                        {time}
+                      </button>
+                    ) : (
+                      <button
+                        className="mit-clock"
+                        title="Set a time"
+                        aria-label="Set a time"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setTimeEdit(i);
+                        }}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                      >
+                        <Icon>{ICONS.clock}</Icon>
+                      </button>
+                    )}
+                    <button
+                      className="mit-del"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        persistMits(mits.filter((_, idx) => idx !== i));
+                      }}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </>
+        ),
+        foot: "Drag onto the Hitlist to demote, or onto a calendar day to schedule.",
+      }),
+    hitlist: () =>
+      workPanel("hitlist", {
+        title: "Hitlist",
+        extra: (
+          <>
+            <span className="bdg bdg-r">{staleCount} stale</span>
+            <span className="bdg bdg-gr">Showing {hitlistShown.length} {hitlistShown.length === 1 ? "task" : "tasks"}</span>
+            <span className="ch-a" onClick={() => window.open(`https://app.clickup.com/${CLICKUP_WORKSPACE_ID}/home`, "_blank", "noopener")}>ClickUp ↗</span>
+          </>
+        ),
+        sub: (
+          <div className="hl-filters">
+            {[["all", "All"], ["stale", "Stale only"], ["clickup", "ClickUp only"]].map(([fid, label]) => (
+              <button key={fid} type="button" className={`hl-chip${hitlistFilter === fid ? " on" : ""}`} onClick={() => setHitlistFilter(fid)}>{label}</button>
+            ))}
+          </div>
+        ),
+        taskDrop: { name: "hitlist", onDrop: dropOnHitlist },
+        body: (
+          <>
+            {hitlistShown.length === 0 && (
+              <div className="mit-empty">
+                {hitlistView.length ? "No tasks match this filter." : hitlistError ? "ClickUp unavailable." : "Nothing on the hitlist."}
+              </div>
+            )}
+            {hitlistShown.map((t) => {
+              const color = t.age > 14 ? "var(--red)" : t.age >= 7 ? "var(--orange)" : "var(--t4)";
+              return (
+                <div
+                  key={t.id}
+                  className={`bl-row${hitlistMeta[t.id]?.done ? " bl-done" : ""}`}
+                  onClick={() => openHitlistPanel(t)}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("text/plain", hitlistMeta[t.id]?.label ?? t.label);
+                    e.dataTransfer.setData("source", "hitlist");
+                  }}
+                >
+                  <div className="bl-dot" style={{ background: color }}></div>
+                  <div className="bl-n">{hitlistMeta[t.id]?.label ?? t.label}</div>
+                  {t.source === "clickup" && <span className="bdg bdg-gr" style={{ marginRight: 6 }}>CU</span>}
+                  {t.source === "mc" && <span className="bdg bdg-b" style={{ marginRight: 6 }}>MC</span>}
+                  <span className="bl-age" style={{ color: color === "var(--t4)" ? "var(--t3)" : color }}>{t.age}d</span>
+                </div>
+              );
+            })}
+          </>
+        ),
+        foot: (
+          <>
+            {hitlistSyncedAt ? `Last synced ${manilaHM(hitlistSyncedAt)}` : "Syncing…"} · Drag onto a MIT slot or a calendar day.
+          </>
+        ),
+      }),
+    brewing: () =>
+      workPanel("brewing", {
+        title: <span style={{ color: "var(--purple)" }}>Brewing</span>,
+        extra: (
+          <>
+            <span className="bdg bdg-p">{brewing.length}</span>
+            <span className="ch-a pur" onClick={() => navigate("/brewing")}>+ Add</span>
+          </>
+        ),
+        body: (
+          <>
+            {brewing.length === 0 && <div className="mit-empty">Nothing brewing.</div>}
+            {brewing.map((b) => {
+              const s = BREWING_STYLE[b.status] ?? BREWING_STYLE.Idea;
+              return (
+                <div key={b.id} className="br-row" onClick={() => openBrewingPanel(b)}>
+                  <div className="br-dot" style={{ background: s.dot }}></div>
+                  <div className="br-n">{b.name}</div>
+                  <span className={`bdg ${s.bdg}`}>{b.status}</span>
+                </div>
+              );
+            })}
+          </>
+        ),
+        foot: "Longer ideas live here until they earn a MIT.",
+      }),
+  };
 
   const zones = {
     pulse: (
@@ -2004,7 +2394,7 @@ export default function Home() {
                   key={ds}
                   className={`wday${dragOverDay === ds ? " drag-over-day" : ""}`}
                   onDragOver={(e) => {
-                    if (isZoneDrag(e)) return;
+                    if (isLayoutDrag(e)) return;
                     e.preventDefault();
                     setDragOverDay(ds);
                   }}
@@ -2013,7 +2403,7 @@ export default function Home() {
                     if (!e.currentTarget.contains(e.relatedTarget)) setInsertAt(null);
                   }}
                   onDrop={(e) => {
-                    if (isZoneDrag(e)) return;
+                    if (isLayoutDrag(e)) return;
                     dropOnDay(e, ds);
                     clearChipDrag();
                   }}
@@ -2079,107 +2469,6 @@ export default function Home() {
       <div key="focus" {...zoneProps("focus")}>
         {zoneHead("focus", "Focus engine")}
         <div className="focus-hero">
-          <div className="focus-panel">
-            <div className="fp-head">
-              <span className="fp-title">
-                <Icon>{ICONS.list}</Icon>Most important tasks <span style={{ color: "var(--t4)", fontWeight: 500 }}>({mits.length}/3)</span>
-              </span>
-              <span className="fp-action" style={{ fontSize: 10, color: "var(--t4)" }}>drag to schedule →</span>
-            </div>
-            <div className={`mit-drop${overList === "mits" ? " drag-over-list" : ""}`} {...listDragProps("mits", dropOnMits)}>
-                  {mits.length === 0 ? (
-                    <div className="mit-empty">No MITs yet. Use the task bar above.</div>
-                  ) : (
-                    mitOrder.map((i) => {
-                      const m = mits[i];
-                      const time = mitTime(mitState[i]);
-                      const editing = timeEdit === i;
-                      return (
-                        <div
-                          key={`${i}-${m}`}
-                          className={`mit-row${mitState[i]?.done ? " mit-done" : ""}`}
-                          {...clickOrDouble(() => openMitPanel(i), () => toggleMitDone(i))}
-                          draggable={!editing}
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData("text/plain", m);
-                            e.dataTransfer.setData("source", "mit");
-                          }}
-                        >
-                          <div className="mit-n">{i + 1}</div>
-                          <div className="mit-t">{m}</div>
-                          {editing ? (
-                            <span className="mit-tm-edit" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-                              <input
-                                type="time"
-                                autoFocus
-                                defaultValue={time ?? ""}
-                                onChange={(e) => e.target.value && setMitTime(i, e.target.value)}
-                                onBlur={(e) => {
-                                  if (e.target.value && e.target.value !== time) setMitTime(i, e.target.value);
-                                  setTimeEdit(null);
-                                }}
-                                onKeyDown={(e) => (e.key === "Enter" || e.key === "Escape") && e.currentTarget.blur()}
-                              />
-                              {time && (
-                                <button
-                                  className="mit-tm-x"
-                                  aria-label="Clear time"
-                                  onMouseDown={(e) => e.preventDefault()}
-                                  onClick={() => {
-                                    setMitTime(i, null);
-                                    setTimeEdit(null);
-                                  }}
-                                >
-                                  ✕
-                                </button>
-                              )}
-                            </span>
-                          ) : time ? (
-                            <button
-                              className="mit-tm"
-                              title="Change time"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setTimeEdit(i);
-                              }}
-                              onDoubleClick={(e) => e.stopPropagation()}
-                            >
-                              {time}
-                            </button>
-                          ) : (
-                            <button
-                              className="mit-clock"
-                              title="Set a time"
-                              aria-label="Set a time"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setTimeEdit(i);
-                              }}
-                              onDoubleClick={(e) => e.stopPropagation()}
-                            >
-                              <Icon>{ICONS.clock}</Icon>
-                            </button>
-                          )}
-                          <button
-                            className="mit-del"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              persistMits(mits.filter((_, idx) => idx !== i));
-                            }}
-                            onDoubleClick={(e) => e.stopPropagation()}
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      );
-                    })
-                  )}
-            </div>
-            <div className="mit-foot">
-              <svg viewBox="0 0 24 24">{ICONS.pin}</svg>Suggested by Claude from open items · Drag to Weekly Plan to schedule
-            </div>
-          </div>
-          <div className="fp-divider"></div>
           <div className="focus-split">
             <div className="focus-panel focus-split-l">
               <div className="fp-head">
@@ -2287,74 +2576,29 @@ export default function Home() {
       </div>
     ),
 
-    hitlist: (
-      <div key="hitlist" {...zoneProps("hitlist")}>
-        {zoneHead("hitlist", "Hitlist")}
-        <div className="card hl-card">
-          <div className="hl-top">
-            <div className="ch">
-              <span className="ch-t"><Icon>{ICONS.list}</Icon>Hitlist</span>
-              <span className="bdg bdg-r" style={{ marginRight: 6 }}>{staleCount} stale</span>
-              <span className="ch-a" onClick={() => window.open(`https://app.clickup.com/${CLICKUP_WORKSPACE_ID}/home`, "_blank", "noopener")}>ClickUp ↗</span>
-            </div>
-            <div className="hl-count">Showing {hitlistShown.length} {hitlistShown.length === 1 ? "task" : "tasks"}</div>
-            <div className="hl-filters">
-              {[["all", "All"], ["stale", "Stale only"], ["clickup", "ClickUp only"]].map(([id, label]) => (
-                <button key={id} className={`hl-chip${hitlistFilter === id ? " on" : ""}`} onClick={() => setHitlistFilter(id)}>{label}</button>
+    work: (
+      <div key="work" {...zoneProps("work")}>
+        {zoneHead(
+          "work",
+          <>
+            Today
+            <div className="wp-presets" role="group" aria-label="Panel widths">
+              {Object.entries(WIDTH_PRESETS).map(([key, p]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`hl-chip${widthPreset === key ? " on" : ""}`}
+                  aria-pressed={widthPreset === key}
+                  onClick={() => chooseWidthPreset(key)}
+                >
+                  {p.label}
+                </button>
               ))}
             </div>
-          </div>
-          <div className={`bl-area${overList === "hitlist" ? " drag-over-list" : ""}`} {...listDragProps("hitlist", dropOnHitlist)}>
-            {hitlistShown.length === 0 && (
-              <div className="mit-empty">
-                {hitlistView.length ? "No tasks match this filter." : hitlistError ? "ClickUp unavailable." : "Nothing on the hitlist."}
-              </div>
-            )}
-            {hitlistShown.map((t) => {
-              const color = t.age > 14 ? "var(--red)" : t.age >= 7 ? "var(--orange)" : "var(--t4)";
-              return (
-                <div
-                  key={t.id}
-                  className={`bl-row${hitlistMeta[t.id]?.done ? " bl-done" : ""}`}
-                  onClick={() => openHitlistPanel(t)}
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData("text/plain", hitlistMeta[t.id]?.label ?? t.label);
-                    e.dataTransfer.setData("source", "hitlist");
-                  }}
-                >
-                  <div className="bl-dot" style={{ background: color }}></div>
-                  <div className="bl-n">{hitlistMeta[t.id]?.label ?? t.label}</div>
-                  {t.source === "clickup" && <span className="bdg bdg-gr" style={{ marginRight: 6 }}>CU</span>}
-                  {t.source === "mc" && <span className="bdg bdg-b" style={{ marginRight: 6 }}>MC</span>}
-                  <span className="bl-age" style={{ color: color === "var(--t4)" ? "var(--t3)" : color }}>{t.age}d</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    ),
-
-    brewing: (
-      <div key="brewing" {...zoneProps("brewing")}>
-        {zoneHead("brewing", "Brewing", true)}
-        <div className="card">
-          <div className="ch">
-            <span className="ch-t" style={{ color: "var(--purple)" }}><Icon>{ICONS.flame}</Icon>Brewing</span>
-            <span className="ch-a pur" onClick={() => navigate("/brewing")}>+ Add</span>
-          </div>
-          {brewing.length === 0 && <div className="mit-empty">Nothing brewing.</div>}
-          {brewing.slice(0, GROWTH_ROWS).map((b) => {
-            const s = BREWING_STYLE[b.status] ?? BREWING_STYLE.Idea;
-            return (
-              <div key={b.id} className="br-row" onClick={() => openBrewingPanel(b)}>
-                <div className="br-dot" style={{ background: s.dot }}></div>
-                <div className="br-n">{b.name}</div>
-                <span className={`bdg ${s.bdg}`}>{b.status}</span>
-              </div>
-            );
-          })}
+          </>
+        )}
+        <div className="wp-row">
+          {rowOrder.map((pid) => panels[pid]())}
         </div>
       </div>
     ),
