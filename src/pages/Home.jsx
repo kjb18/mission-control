@@ -14,6 +14,7 @@ import TaskPanel from "../components/TaskPanel";
 import { pushDueEventIfChanged } from "../lib/calendarEvents";
 import { pickFields } from "../lib/taskFields";
 import { useHierarchy } from "../lib/hierarchy";
+import AgentStatusPanel from "../components/agents/AgentStatusPanel";
 
 /* =============================================================================
    Self-contained homepage — a direct port of the approved reference artifact
@@ -438,6 +439,7 @@ const ICONS = {
   chevR: <polyline points="9 18 15 12 9 6" />,
   chevU: <polyline points="18 15 12 9 6 15" />,
   chevD: <polyline points="6 9 12 15 18 9" />,
+  agent: (<><rect x="4" y="8" width="16" height="12" rx="2" /><path d="M12 8V4M9 13h.01M15 13h.01M9 17h6" /></>),
   compass: (<><circle cx="12" cy="12" r="10" /><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" /></>),
 };
 
@@ -477,6 +479,7 @@ const NAV = [
   {
     section: "Workspace",
     items: [
+      { label: "Agents", to: "/agents", icon: "agent" },
       { label: "Learning Hub", to: "/learning-hub", icon: "book" },
       { label: "Settings", to: "/settings", icon: "settings" },
     ],
@@ -2797,6 +2800,7 @@ export default function Home() {
             </div>
           )}
 
+          <AgentStatusPanel />
           <div className="page">
             {zoneOrder.map((id) => (
               <Fragment key={id}>

@@ -17,6 +17,7 @@ import {
   LearningIcon,
   TruckIcon,
   FunnelIcon,
+  AgentIcon,
   SettingsIcon,
   LogoMark,
 } from "./icons";
@@ -63,6 +64,7 @@ const NAV_SECTIONS = [
   {
     label: "Workspace",
     items: [
+      { to: "/agents", label: "Agents", icon: AgentIcon },
       { to: "/learning-hub", label: "Learning Hub", icon: LearningIcon },
       { to: "/settings", label: "Settings", icon: SettingsIcon },
     ],

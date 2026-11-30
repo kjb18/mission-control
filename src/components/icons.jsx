@@ -182,6 +182,13 @@ export const FunnelIcon = (p) => (
   </svg>
 );
 
+export const AgentIcon = (p) => (
+  <svg viewBox="0 0 24 24" {...base} {...p}>
+    <rect x="4" y="8" width="16" height="12" rx="2" />
+    <path d="M12 8V4M9 13h.01M15 13h.01M9 17h6" />
+  </svg>
+);
+
 export const BuildingIcon = (p) => (
   <svg viewBox="0 0 24 24" {...base} {...p}>
     <path d="M3 21h18M5 21V7l8-4v18M19 21V11l-6-4" />
