@@ -71,7 +71,8 @@ export default function OAuthConsent() {
               be sent back to <strong className="text-white">{redirectHost(details.redirect_uri)}</strong>.
             </p>
             <p className="mt-2 text-[13px] text-ink-secondary">
-              An allowed agent can only read its own settings, instructions and messages, and log its runs.
+              Mission Control lets an allowed connection read agent settings, instructions and messages, answer
+              messages and log runs. One connection covers all your agents.
             </p>
             {consentWarnings(details, isAllowed).map((w) => (
               <p key={w} className="mt-3 rounded-lg border border-amber-300 bg-amber-100 p-3 text-[13px] text-amber-800">
