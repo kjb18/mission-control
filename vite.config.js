@@ -49,6 +49,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
+        // Server paths must reach Cloudflare, never the cached app shell.
+        navigateFallbackDenylist: [/^\/api\//, /^\/\.well-known\//],
       },
     }),
   ],
