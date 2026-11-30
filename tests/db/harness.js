@@ -27,6 +27,19 @@ const SUPABASE_STAND_IN = `
 
   create publication supabase_realtime;
 
+  -- pg_cron, pg_net and Vault: recorded, not run.
+  create schema cron;
+  create table cron.job (jobname text primary key, schedule text, command text);
+  create function cron.schedule(name text, sched text, cmd text) returns void language sql as
+    $$ insert into cron.job values (name, sched, cmd)
+       on conflict (jobname) do update set schedule = excluded.schedule, command = excluded.command $$;
+  create schema net;
+  create table net.requests (url text, headers jsonb, body jsonb);
+  create function net.http_post(url text, headers jsonb, body jsonb) returns bigint language sql as
+    $$ insert into net.requests values (url, headers, body); select 1::bigint $$;
+  create schema vault;
+  create table vault.decrypted_secrets (name text, decrypted_secret text);
+
   grant usage on schema public, auth, storage to anon, authenticated, service_role;
   grant all on all tables in schema storage to anon, authenticated, service_role;
   grant all on all sequences in schema storage to anon, authenticated, service_role;
@@ -46,7 +59,9 @@ export async function createDb({ skip = () => false } = {}) {
   for (const file of migrationFiles()) {
     if (skip(file)) continue;
     try {
-      await db.exec(readFileSync(new URL(file, MIGRATIONS), "utf8"));
+      const sql = readFileSync(new URL(file, MIGRATIONS), "utf8");
+      // PGlite cannot load these; the stand-ins above replace them.
+      await db.exec(sql.replace(/^create extension if not exists pg_(cron|net);$/gm, ""));
     } catch (e) {
       throw new Error(`${file}: ${e.message}`);
     }
