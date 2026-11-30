@@ -47,7 +47,10 @@ SUPABASE_URL=https://vshayupzatxuawikcsio.supabase.co SUPABASE_ANON_KEY=paste-an
 
 ### Connect Claude
 1. OAuth Apps: add a client named `Claude`, type **Confidential**, redirect URI
-   `https://claude.ai/api/mcp/auth_callback`. The secret is shown once. Paste it only into Claude.
+   `https://claude.ai/api/mcp/auth_callback`, and set **Token Endpoint Auth Method** to
+   **client_secret_post**. Claude sends the secret in the request body. With the default
+   (`client_secret_basic`) sign-in and approval work, then Claude shows only "couldn't finish
+   connecting". The secret is shown once. Paste it only into Claude.
 2. SQL Editor, using that client ID:
 
 ```sql
@@ -56,7 +59,9 @@ values ('paste-claude-client-id', 'Claude');
 ```
 
 3. Claude, Settings, Connectors, Add custom connector: name `Mission Control`, URL `<app>/api/mcp`,
-   sign in now, **use your own OAuth client**, paste the ID and secret.
+   sign in now, **use your own OAuth client**, paste the ID and secret. Without your own client ID,
+   Claude would register a new client (if dynamic registration is on) that is not on the allowlist,
+   so every tool call would be refused.
 4. The consent page should show **no** warning. Approve.
 
 ### Prove it works
@@ -168,5 +173,13 @@ update public.agents set monitor_from = now() where id = 'rfq-triage';
 ```
 
 6. Switch it off before one run and confirm from the run log that it did not touch Gmail or the register.
+
+## If the connection fails
+- **Supabase, Logs, Auth:** search `oauth/token`. Open a warning and read `error` in the Raw view.
+- **Cloudflare, Pages, mission-control, the deployment, Functions logs:** one line per request to
+  `/api/mcp` and the sign-in paths. `auth` says why a token was refused: `no_token`, `malformed`,
+  `bad_algorithm`, `unknown_key`, `bad_signature`, `wrong_issuer`, `wrong_audience`, `expired`,
+  `not_oauth_client`, `session_rejected`, `keys_unavailable`, `auth_unavailable`. Tokens and tool
+  input are never logged.
 
 **Limit:** monitoring runs inside Supabase. If Supabase or its scheduler is down, nothing alerts.
