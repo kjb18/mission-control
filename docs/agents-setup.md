@@ -176,7 +176,8 @@ update public.agents set monitor_from = now() where id = 'rfq-triage';
 
 ## If the connection fails
 - **Supabase, Logs, Auth:** search `oauth/token`. Open a warning and read `error` in the Raw view.
-- **Cloudflare, Pages, mission-control, the deployment, Functions logs:** one line per request to
+- **Cloudflare, Pages, mission-control, the deployment, Functions logs** (a live view: open it first,
+  then retry, because earlier requests are not shown): one line per request to
   `/api/mcp` and the sign-in paths. `auth` says why a token was refused: `no_token`, `malformed`,
   `bad_algorithm`, `unknown_key`, `bad_signature`, `wrong_issuer`, `wrong_audience`, `expired`,
   `not_oauth_client`, `session_rejected`, `keys_unavailable`, `auth_unavailable`. Tokens and tool
