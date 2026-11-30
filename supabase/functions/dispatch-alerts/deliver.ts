@@ -37,7 +37,10 @@ async function post(fetchImpl: Fetch, url: string, headers: Record<string, strin
   return res;
 }
 
-const appLink = (env: Env, link: string) => `${(env.APP_URL ?? "").replace(/\/+$/, "")}${link}`;
+function appLink(env: Env, link: string) {
+  if (!env.APP_URL) throw new ChannelError("APP_URL is not set");
+  return `${env.APP_URL.replace(/\/+$/, "")}${link}`;
+}
 
 async function sendNtfy(alert: Alert, _map: ChannelMap, env: Env, fetchImpl: Fetch, now: Date) {
   if (!env.NTFY_TOPIC) throw new ChannelError("NTFY_TOPIC is not set");

@@ -87,6 +87,14 @@ test("a missing ntfy topic or key is an error, never a silent success", async ()
   assert.equal(out.last_error, "ntfy: NTFY_TOPIC is not set; clickup: CLICKUP_API_KEY is not set");
 });
 
+test("without the app address nothing is sent, so no push carries a broken link", async () => {
+  const r = recorder();
+  const out = await deliver(ALERT, r, { env: { ...ENV, APP_URL: undefined } });
+  assert.equal(out.delivered, false);
+  assert.equal(out.last_error, "ntfy: APP_URL is not set; clickup: APP_URL is not set");
+  assert.equal(r.calls.length, 0);
+});
+
 test("network errors are recorded without addresses that could reveal the topic", async () => {
   const r = { fetchImpl: async () => { throw new TypeError("failed to fetch https://ntfy.sh/topic-123"); } };
   const out = await deliver(ALERT, r);
