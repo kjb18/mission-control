@@ -24,6 +24,7 @@ import Triage from "./pages/Triage";
 import Seo from "./pages/Seo";
 import Content from "./pages/Content";
 import Settings from "./pages/Settings";
+import OAuthConsent from "./pages/OAuthConsent";
 
 function AppRoutes() {
   const { session, isLoading } = useAuth();
@@ -46,6 +47,8 @@ function AppRoutes() {
         {/* Home is a fully self-contained page (its own sidebar/topbar) —
             it does not use the shared Layout wrapper. */}
         <Route index element={<Home />} />
+        {/* Agent connector sign-in: no app chrome, no check-in gate. */}
+        <Route path="oauth/consent" element={<OAuthConsent />} />
         <Route element={<Layout />}>
           <Route path="intake" element={<Intake />} />
           <Route path="sourcing" element={<Sourcing />} />
