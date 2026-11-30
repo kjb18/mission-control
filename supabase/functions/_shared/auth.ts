@@ -15,6 +15,7 @@
 // check the database's is_owner() RLS function makes.
 
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
+import { isDirectSessionToken } from "./tokenClaims.ts";
 
 const OWNER_EMAIL = "khalil@ultrapowerindustrialinc.com";
 
@@ -33,6 +34,9 @@ export async function requireOwner(req: Request) {
   const { data, error } = await supabase.auth.getUser(token);
   if (error || !data?.user?.email) return null;
   if (data.user.email.toLowerCase() !== OWNER_EMAIL) return null;
+  // Same rule as is_owner() (migration 0029). Checked after getUser(), which
+  // has already verified the token.
+  if (!isDirectSessionToken(token)) return null;
 
   return data.user;
 }

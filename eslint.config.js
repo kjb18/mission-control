@@ -30,4 +30,6 @@ export default [
       "no-unused-vars": ["warn", { varsIgnorePattern: "^[A-Z_]" }],
     },
   },
+  // Tests run in Node.
+  { files: ["tests/**/*.js"], languageOptions: { globals: globals.node } },
 ];
