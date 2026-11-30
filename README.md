@@ -608,6 +608,32 @@ Scheduled/Published), scheduled date. Month grid; click any date to
 create an item pre-filled with that date, or click an existing item to
 edit it.
 
+## Agents (`/agents`)
+
+Monitoring for agents such as the RFQ triage routine: a live status light per
+agent, runs, standing instructions with history, messages, approvals (recorded
+only for now), allowed connections and alerts. A compact panel sits on the
+homepage. Setup, security checks and acceptance tests are in
+[docs/agents-setup.md](docs/agents-setup.md); the plan for later phases is in
+[docs/AGENTS_HANDOFF.md](docs/AGENTS_HANDOFF.md).
+
+- **Ingestion:** a remote MCP server at `/api/mcp` (`functions/api/mcp.js`,
+  `server/agent-mcp/`) with `get_agent_config` and `log_run`. Sign-in is OAuth
+  through Supabase Auth, approved on `/oauth/consent`. Cloudflare needs only
+  `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
+- **Access rule:** OAuth client tokens carry the owner's email, so `is_owner()`
+  and the Edge Function `requireOwner()` both reject any token with a
+  `client_id`. Allowlisted clients (`agent_oauth_clients`) can call only the two
+  agent functions. Keep this rule when adding policies: use `public.is_owner()`,
+  never `auth.uid() is not null`.
+- **Alerts:** `dispatch-alerts` sends critical alerts to ntfy and ClickUp.
+  Deploy it with `--no-verify-jwt`; it checks `x-dispatch-secret`. Supabase
+  secrets: `DISPATCH_SECRET`, `NTFY_TOPIC`, `APP_URL`, `CLICKUP_API_KEY`, and
+  optionally `NTFY_TOKEN`, `NTFY_SERVER`.
+- **Migrations:** `0029_agent_access`, `0030_agent_monitoring`,
+  `0031_agent_functions`, `0032_agent_schedules`, in that order.
+- **Tests:** `npm test` runs the migrations in an in-memory Postgres.
+
 ## Settings (`/settings`)
 
 Four sections: **Account** (signed-in owner email), **Pricing** (FX rate,
