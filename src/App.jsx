@@ -25,6 +25,7 @@ import Seo from "./pages/Seo";
 import Content from "./pages/Content";
 import Settings from "./pages/Settings";
 import OAuthConsent from "./pages/OAuthConsent";
+import Agents from "./pages/Agents";
 
 function AppRoutes() {
   const { session, isLoading } = useAuth();
@@ -71,6 +72,7 @@ function AppRoutes() {
           <Route path="triage" element={<Triage />} />
           <Route path="seo" element={<Seo />} />
           <Route path="content" element={<Content />} />
+          <Route path="agents" element={<Agents />} />
           <Route path="settings" element={<Settings />} />
         </Route>
       </Routes>
