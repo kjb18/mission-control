@@ -1,24 +1,32 @@
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { createDb, as, oauthToken, OWNER_EMAIL } from "./db/harness.js";
-import { handleMcp, protectedResourceResponse } from "../server/agent-mcp/handler.js";
+import { createSigner } from "./jwt.js";
+import { handleMcp, protectedResourceResponse, notFoundResponse } from "../server/agent-mcp/handler.js";
 
 const ENV = { SUPABASE_URL: "https://ref.supabase.co", SUPABASE_ANON_KEY: "anon-key" };
 const MCP_URL = "https://mc.example/api/mcp";
-// Test tokens: what Supabase Auth would accept, and the claims each carries.
-const TOKENS = {
-  "good-token": oauthToken("claude-client"),
-  "unlisted-token": oauthToken("other-client", OWNER_EMAIL),
-};
+const ISSUER = "https://ref.supabase.co/auth/v1";
+const signer = await createSigner("key-1");
+const stranger = await createSigner("key-1"); // same key id, different key
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+const claimsFor = (extra = {}) => ({
+  iss: ISSUER, aud: "authenticated", exp: nowSeconds() + 3600, ...oauthToken("claude-client"), ...extra,
+});
+const GOOD = await signer.sign(claimsFor());
+const UNLISTED = await signer.sign(claimsFor(oauthToken("other-client", OWNER_EMAIL)));
+// Signed tokens that Supabase's /user endpoint would still accept.
+const SESSIONS = new Map([GOOD, UNLISTED].map((t) => [t, JSON.parse(Buffer.from(t.split(".")[1], "base64url"))]));
 const RPC_ARGS = { agent_get_config: ["p_agent_id"], agent_log_run: ["p_agent_id", "p_run"] };
 let db;
 
 // Stands in for Supabase's HTTP layer only; the database functions are real.
 async function fakeSupabase(url, init = {}) {
   const { pathname } = new URL(url);
+  if (pathname === "/auth/v1/.well-known/jwks.json") return Response.json({ keys: [signer.jwk] });
   const token = init.headers.Authorization.replace("Bearer ", "");
   assert.equal(init.headers.apikey, ENV.SUPABASE_ANON_KEY);
-  const claims = TOKENS[token];
+  const claims = SESSIONS.get(token);
   if (pathname === "/auth/v1/user") {
     return claims ? Response.json({ email: claims.email }) : Response.json({ msg: "bad jwt" }, { status: 401 });
   }
@@ -35,18 +43,20 @@ async function fakeSupabase(url, init = {}) {
   }
 }
 
-const post = (body, token, fetchImpl = fakeSupabase) =>
+const logs = [];
+const post = (body, token, fetchImpl = fakeSupabase, headers = {}) =>
   handleMcp(new Request(MCP_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...headers,
     },
     body: JSON.stringify(body),
-  }), ENV, fetchImpl);
+  }), ENV, fetchImpl, (line) => logs.push(line));
 
-async function rpc(method, params, token = "good-token") {
+async function rpc(method, params, token = GOOD) {
   const res = await post({ jsonrpc: "2.0", id: 1, method, params }, token);
   const text = await res.text();
   assert.equal(res.status, 200, text);
@@ -78,8 +88,8 @@ test("a Supabase outage is a 503, so Claude does not drop its sign-in", async ()
   const body = { jsonrpc: "2.0", id: 1, method: "tools/list" };
   const down = async () => new Response("oops", { status: 502 });
   const unreachable = async () => { throw new TypeError("fetch failed"); };
-  assert.equal((await post(body, "good-token", down)).status, 503);
-  assert.equal((await post(body, "good-token", unreachable)).status, 503);
+  assert.equal((await post(body, GOOD, down)).status, 503);
+  assert.equal((await post(body, GOOD, unreachable)).status, 503);
 });
 
 test("missing server settings give a 503", async () => {
@@ -127,7 +137,7 @@ test("log_run stores a run in the database", async () => {
 
 test("an unlisted client gets a clear refusal and writes nothing", async () => {
   const start = await runCount();
-  const result = await callTool("log_run", { agent_id: "monitoring-test", status: "success" }, "unlisted-token");
+  const result = await callTool("log_run", { agent_id: "monitoring-test", status: "success" }, UNLISTED);
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /not allowed/);
   assert.equal(await runCount(), start);
@@ -146,4 +156,73 @@ test("input outside the schema never reaches the database", async () => {
   });
   assert.ok(reply.error || reply.result.isError);
   assert.equal(await runCount(), start);
+});
+
+const LIST = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+
+test("tokens are refused unless signature, issuer, audience, expiry and client all check out", async () => {
+  const flip = (t) => t.slice(0, -6) + (t.endsWith("AAAAAA") ? "BBBBBB" : "AAAAAA");
+  const bad = {
+    malformed: "not-a-jwt",
+    bad_signature: flip(GOOD),
+    wrong_key: await stranger.sign(claimsFor()),
+    unsigned: `${Buffer.from('{"alg":"none"}').toString("base64url")}.${GOOD.split(".")[1]}.`,
+    wrong_issuer: await signer.sign(claimsFor({ iss: "https://evil.supabase.co/auth/v1" })),
+    wrong_audience: await signer.sign(claimsFor({ aud: "someone-else" })),
+    expired: await signer.sign(claimsFor({ exp: nowSeconds() - 120 })),
+    no_expiry: await signer.sign(claimsFor({ exp: undefined })),
+    browser_session: await signer.sign(claimsFor({ client_id: undefined })),
+  };
+  for (const [name, token] of Object.entries(bad)) {
+    // Supabase would say yes to these; the local checks must still refuse.
+    const yes = (url, init) => (url.endsWith("/auth/v1/user") ? Response.json({}) : fakeSupabase(url, init));
+    assert.equal((await post(LIST, token, yes)).status, 401, name);
+  }
+});
+
+test("a well-signed token whose session Supabase has ended is refused", async () => {
+  assert.equal((await post(LIST, await signer.sign(claimsFor({ session_id: "gone" })))).status, 401);
+});
+
+test("an unreachable key list is a 503, not a sign-out", async () => {
+  const noKeys = (url, init) => (url.endsWith("jwks.json") ? new Response("x", { status: 500 }) : fakeSupabase(url, init));
+  const other = { ...ENV, SUPABASE_URL: "https://other.supabase.co" };
+  const res = await handleMcp(new Request(MCP_URL, { method: "POST", headers: { Authorization: `Bearer ${GOOD}` } }),
+    other, noKeys, () => {});
+  assert.equal(res.status, 503);
+});
+
+test("each request is logged with the reason, and never a token or tool input", async () => {
+  logs.length = 0;
+  await post(LIST, undefined);
+  await post(LIST, await signer.sign(claimsFor({ exp: nowSeconds() - 120 })));
+  await post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+    name: "log_run", arguments: { agent_id: "monitoring-test", status: "success", summary: "SECRET-SUMMARY" } } },
+    GOOD, fakeSupabase, { "User-Agent": "Claude-User" });
+  assert.deepEqual(logs.map((l) => [l.route, l.status, l.auth]),
+    [["mcp", 401, "no_token"], ["mcp", 401, "expired"], ["mcp", 200, "ok"]]);
+  assert.equal(logs[2].rpc, "tools/call");
+  assert.equal(logs[2].tool, "log_run");
+  assert.equal(logs[2].client, "claude-client");
+  assert.equal(logs[2].userAgent, "Claude-User");
+  const everything = JSON.stringify(logs);
+  assert.ok(!everything.includes(GOOD.split(".")[2]));
+  assert.doesNotMatch(everything, /SECRET-SUMMARY|eyJ|Bearer|owner|khalil/i);
+});
+
+test("log fields supplied by the caller are cleaned", async () => {
+  logs.length = 0;
+  await post({ jsonrpc: "2.0", id: 1, method: "evil\nFAKE LINE " + "x".repeat(500) }, GOOD);
+  assert.doesNotMatch(logs[0].rpc, /\n| /);
+  assert.ok(logs[0].rpc.length <= 60);
+});
+
+test("sign-in paths the app does not provide answer with JSON 404, not the app page", async () => {
+  const lines = [];
+  for (const path of ["/register", "/authorize", "/token", "/.well-known/oauth-authorization-server"]) {
+    const res = notFoundResponse(new Request(`https://mc.example${path}`), (l) => lines.push(l));
+    assert.equal(res.status, 404, path);
+    assert.match(res.headers.get("Content-Type"), /application\/json/);
+  }
+  assert.equal(lines.length, 4);
 });

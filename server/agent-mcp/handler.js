@@ -2,12 +2,40 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { authenticate, isConfigured, json } from "./auth.js";
 import { buildServer } from "./tools.js";
+import { clean, logLine, requestFields } from "./log.js";
 
-export { protectedResourceResponse } from "./auth.js";
+export { protectedResourceResponse, notFoundResponse } from "./auth.js";
 
-export async function handleMcp(request, env, fetchImpl = (url, init) => fetch(url, init)) {
-  if (!isConfigured(env)) return json({ error: "Server is not configured" }, 503);
-  const { token, response } = await authenticate(request, env, fetchImpl);
-  if (response) return response;
-  return createMcpHandler(() => buildServer({ env, token, fetchImpl })).fetch(request);
+/** The MCP method and tool name, for the log. Tool arguments are not read out. */
+async function describeCall(request) {
+  if (request.method !== "POST") return {};
+  try {
+    const body = await request.clone().json();
+    return { rpc: clean(body?.method), tool: body?.method === "tools/call" ? clean(body?.params?.name) : undefined };
+  } catch {
+    return {};
+  }
+}
+
+export async function handleMcp(request, env, fetchImpl = (url, init) => fetch(url, init), log = logLine) {
+  const entry = { route: "mcp", ...requestFields(request) };
+  const protocol = clean(request.headers.get("MCP-Protocol-Version"));
+  const done = (res, extra) => {
+    log({ ...entry, protocol, status: res.status, ...extra });
+    return res;
+  };
+
+  if (!isConfigured(env)) return done(json({ error: "Server is not configured" }, 503), { auth: "not_configured" });
+  const { token, claims, reason, response } = await authenticate(request, env, fetchImpl);
+  if (response) return done(response, { auth: reason });
+
+  // Read only after sign-in, so strangers cannot make the server parse a body.
+  const call = { auth: reason, client: clean(claims.client_id), ...(await describeCall(request)) };
+  try {
+    const res = await createMcpHandler(() => buildServer({ env, token, fetchImpl })).fetch(request);
+    return done(res, call);
+  } catch (e) {
+    done({ status: 500 }, { ...call, error: clean(e?.name) });
+    return json({ error: "Internal error" }, 500);
+  }
 }
