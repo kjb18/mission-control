@@ -15,6 +15,7 @@ import { pushDueEventIfChanged } from "../lib/calendarEvents";
 import { pickFields } from "../lib/taskFields";
 import { useHierarchy } from "../lib/hierarchy";
 import AgentStatusPanel from "../components/agents/AgentStatusPanel";
+import ChiefOfStaffPanel from "../components/ChiefOfStaffPanel";
 
 /* =============================================================================
    Self-contained homepage — a direct port of the approved reference artifact
@@ -136,15 +137,13 @@ function greetingWord() {
   return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
 }
 function formatPeso(n) {
-  if (n == null) return "—";
+  if (n == null) return "–";
   if (n >= 1e6) return `₱${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`;
   if (n >= 1e3) return `₱${Math.round(n / 1e3)}K`;
   return `₱${Math.round(n)}`;
 }
 
 const UNANSWERED_STATUSES = ["intake_confirmed", "sourced"];
-const BRIEF_DATE_KEY = "mc_morning_brief_date";
-const BRIEF_TEXT_KEY = "mc_morning_brief_text";
 const TASK_DOT_COLOR = "#0d9488";
 const pesoFull = (n) =>
   `₱${Number(n ?? 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -774,7 +773,6 @@ export default function Home() {
 
   // ---- Data state -----------------------------------------------------------
   const [pulse, setPulse] = useState({ rfqs: null, pos: null, pending: null, completed: null });
-  const [soonestRfq, setSoonestRfq] = useState(null);
   const [weekEvents, setWeekEvents] = useState({});
   // Days the visible 7-day window is shifted; 0 starts on this week's Sunday.
   const [dayOffset, setDayOffset] = useState(0);
@@ -817,7 +815,7 @@ export default function Home() {
   const schema = useRef({ mitColumns: false, mitDone: false, mitMeta: false });
   const savedMitCount = useRef(0);
 
-  // Pending triage items, for the pill next to the morning brief.
+  // Pending triage items, for the pill under the greeting.
   useEffect(() => {
     countPendingTriage()
       .then(setTriagePending)
@@ -829,7 +827,7 @@ export default function Home() {
   // ---- Loaders ----------------------------------------------------------------
   const loadPulse = useCallback(async () => {
     const year = getManilaDate().getFullYear();
-    const [rfqs, pos, invoices, completed, soonest] = await Promise.all([
+    const [rfqs, pos, invoices, completed] = await Promise.all([
       supabase.from("rfqs").select("id", { count: "exact", head: true }).in("status", UNANSWERED_STATUSES),
       supabase.from("purchase_orders").select("id", { count: "exact", head: true }).neq("status", "delivered"),
       supabase.from("invoices").select("amount").neq("status", "paid"),
@@ -839,23 +837,14 @@ export default function Home() {
         .eq("status", "delivered")
         .gte("created_at", manilaInstant(`${year}-01-01`).toISOString())
         .lt("created_at", manilaInstant(`${year + 1}-01-01`).toISOString()),
-      supabase
-        .from("rfqs")
-        .select("rfq_number, title, closing_date")
-        .in("status", UNANSWERED_STATUSES)
-        .gte("closing_date", isoDate(getManilaDate()))
-        .order("closing_date", { ascending: true })
-        .limit(1)
-        .maybeSingle(),
     ]);
-    [rfqs, pos, invoices, completed, soonest].forEach((r) => r.error && console.warn("[Home] pulse query failed:", r.error.message));
+    [rfqs, pos, invoices, completed].forEach((r) => r.error && console.warn("[Home] pulse query failed:", r.error.message));
     setPulse({
       rfqs: rfqs.error ? null : rfqs.count ?? 0,
       pos: pos.error ? null : pos.count ?? 0,
       pending: invoices.error ? null : (invoices.data ?? []).reduce((s, i) => s + Number(i.amount ?? 0), 0),
       completed: completed.error ? null : completed.count ?? 0,
     });
-    setSoonestRfq(soonest.data ?? null);
   }, []);
 
   // ---- Auto-rejected quotation alerts (rfq_alerts, raised by the Pipeline page).
@@ -892,63 +881,6 @@ export default function Home() {
       onCalendarState = () => {};
     };
   }, []);
-
-  // ---- AI morning brief: generated once per Manila day, cached in sessionStorage.
-  const [aiBrief, setAiBrief] = useState(null);
-  useEffect(() => {
-    if (!user) return;
-    let cancelled = false;
-    (async () => {
-      const today = isoDate(getManilaDate());
-      const cached = readSession(BRIEF_TEXT_KEY);
-      if (readSession(BRIEF_DATE_KEY) === today && cached) {
-        setAiBrief(cached);
-        return;
-      }
-      const [count, soonest, overdue, xh] = await Promise.all([
-        supabase.from("rfqs").select("id", { count: "exact", head: true }).in("status", UNANSWERED_STATUSES),
-        supabase
-          .from("rfqs")
-          .select("rfq_number, title, closing_date")
-          .in("status", UNANSWERED_STATUSES)
-          .not("closing_date", "is", null)
-          .order("closing_date", { ascending: true })
-          .limit(1)
-          .maybeSingle(),
-        // Invoices are stored unpaid/paid — overdue means unpaid and past due
-        // (or explicitly marked overdue).
-        supabase
-          .from("invoices")
-          .select("id", { count: "exact", head: true })
-          .or(`status.eq.overdue,and(status.neq.paid,due_date.lt.${today})`),
-        supabase.from("companies").select("name, priority, next_suggested_action").eq("crosshairs_active", true),
-      ]);
-      const top = [...(xh.data ?? [])].sort((a, b) => (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9))[0];
-      const rfqCount = count.count ?? 0;
-      const urgent = soonest.data;
-      const data = [
-        `Open RFQs: ${rfqCount}.`,
-        `Most urgent: ${urgent ? `${urgent.rfq_number || urgent.title} closing ${urgent.closing_date}` : "none"}.`,
-        `Overdue invoices: ${overdue.count ?? 0}.`,
-        `Top Crosshairs target: ${top ? `${top.name} (${top.priority})${top.next_suggested_action ? ` — next: ${top.next_suggested_action}` : ""}` : "none"}.`,
-      ].join(" ");
-      let text;
-      try {
-        const { data: res, error } = await supabase.functions.invoke("parse-rfq", { body: { mode: "morning_brief", data } });
-        if (error || !res?.summary) throw new Error(error?.message ?? res?.error ?? "no summary");
-        text = res.summary;
-        writeSession(BRIEF_TEXT_KEY, text);
-        writeSession(BRIEF_DATE_KEY, today);
-      } catch (e) {
-        console.warn("[Home] morning brief unavailable — using the plain summary:", e.message);
-        text = `${rfqCount} RFQs need attention.${urgent ? ` Most urgent closes ${urgent.closing_date}.` : ""}`;
-      }
-      if (!cancelled) setAiBrief(text);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [user]);
 
   const loadWeek = useCallback(async () => {
     const offset = dayOffsetRef.current;
@@ -2083,22 +2015,6 @@ export default function Home() {
     );
   };
 
-  // ---- Topbar brief -------------------------------------------------------------------
-  const brief = useMemo(() => {
-    if (pulse.rfqs == null) return "Loading today's brief…";
-    const parts = [`${pulse.rfqs} RFQ${pulse.rfqs === 1 ? "" : "s"} unanswered`];
-    if (soonestRfq) {
-      const ref = soonestRfq.rfq_number || soonestRfq.title;
-      const d = daysAgo(soonestRfq.closing_date);
-      const when = d === 0 ? "today" : d === -1 ? "tomorrow" : (() => {
-        const [, mo, dd] = soonestRfq.closing_date.split("-").map(Number);
-        return `${dd} ${MONTHS[mo - 1]}`;
-      })();
-      parts.push(`${ref} closes ${when}`);
-    }
-    return parts.join(" · ");
-  }, [pulse.rfqs, soonestRfq]);
-
   // ---- Learning hub -------------------------------------------------------------------
   // Today's generated module, or the active learning_topics row as a fallback
   // (description as the takeaway, no application line).
@@ -2332,36 +2248,47 @@ export default function Home() {
   const zones = {
     pulse: (
       <div key="pulse" {...zoneProps("pulse")}>
-        {zoneHead("pulse", "Business pulse")}
-        <div className="pulse">
-          <div className="stat blue" onClick={() => navigate("/pipeline")}>
-            <div className="stat-n" style={{ color: "var(--red)" }}>{pulse.rfqs ?? "—"}</div>
-            <div className="stat-lbl">RFQs unanswered</div>
-            <div className="stat-lnk">↗ Pipeline</div>
-          </div>
-          <div className="stat blue" onClick={() => navigate("/pipeline")}>
-            <div className="stat-n" style={{ color: "var(--orange)" }}>{pulse.pos ?? "—"}</div>
-            <div className="stat-lbl">POs undelivered</div>
-            <div className="stat-lnk">↗ Pipeline</div>
-          </div>
-          <div className="stat amber" onClick={openPayDrawer}>
-            <div className="stat-n stat-n-peso" style={{ color: "var(--amber)" }}>{formatPeso(pulse.pending)}</div>
-            <div className="stat-lbl">Pending payment</div>
-            <div
-              className="stat-lnk am"
-              onClick={(e) => {
-                e.stopPropagation();
-                navigate("/ledger");
-              }}
-            >
-              ↗ Ledger
+        <div className="glance">
+          <section className="glance-col" aria-label="Chief of Staff">
+            {zoneHead("pulse", "Chief of Staff", true)}
+            <ChiefOfStaffPanel
+              mits={mits.map((label, i) => ({ label, done: Boolean(mitState[i]?.done) }))}
+              refreshKey={hitlistSyncedAt?.getTime() ?? 0}
+            />
+          </section>
+          <section className="glance-col" aria-label="Business pulse">
+            <div className="zlbl zlbl-fixed">Business pulse</div>
+            <div className="pulse">
+              <div className="stat blue" onClick={() => navigate("/pipeline")}>
+                <div className="stat-n" style={{ color: "var(--red)" }}>{pulse.rfqs ?? "–"}</div>
+                <div className="stat-lbl">RFQs unanswered</div>
+                <div className="stat-lnk">↗ Pipeline</div>
+              </div>
+              <div className="stat blue" onClick={() => navigate("/pipeline")}>
+                <div className="stat-n" style={{ color: "var(--orange)" }}>{pulse.pos ?? "–"}</div>
+                <div className="stat-lbl">POs undelivered</div>
+                <div className="stat-lnk">↗ Pipeline</div>
+              </div>
+              <div className="stat amber" onClick={openPayDrawer}>
+                <div className="stat-n stat-n-peso" style={{ color: "var(--amber)" }}>{formatPeso(pulse.pending)}</div>
+                <div className="stat-lbl">Pending payment</div>
+                <div
+                  className="stat-lnk am"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigate("/ledger");
+                  }}
+                >
+                  ↗ Ledger
+                </div>
+              </div>
+              <div className="stat green" onClick={() => navigate("/pipeline")}>
+                <div className="stat-n" style={{ color: "var(--green)" }}>{pulse.completed ?? "–"}</div>
+                <div className="stat-lbl">Completed this year</div>
+                <div className="stat-lnk gr">↗ History</div>
+              </div>
             </div>
-          </div>
-          <div className="stat green" onClick={() => navigate("/pipeline")}>
-            <div className="stat-n" style={{ color: "var(--green)" }}>{pulse.completed ?? "—"}</div>
-            <div className="stat-lbl">Completed this year</div>
-            <div className="stat-lnk gr">↗ History</div>
-          </div>
+          </section>
         </div>
       </div>
     ),
@@ -2748,16 +2675,12 @@ export default function Home() {
           <div className="topbar">
             <div className="tb-greeting">
               <div className="tb-title">{greetingWord()}, {firstName}.</div>
-              <div className="tb-brief" title={aiBrief ?? brief}>
-                <svg viewBox="0 0 24 24">{ICONS.sparkle}</svg>
-                <span className="tb-brief-text">{aiBrief ?? brief}</span>
-                {triagePending > 0 && (
-                  <button type="button" className="tb-triage" onClick={() => navigate("/triage")}>
-                    <svg viewBox="0 0 24 24">{ICONS.funnel}</svg>
-                    {triagePending} RFQ{triagePending === 1 ? "" : "s"} to triage
-                  </button>
-                )}
-              </div>
+              {triagePending > 0 && (
+                <button type="button" className="tb-triage" onClick={() => navigate("/triage")}>
+                  <svg viewBox="0 0 24 24">{ICONS.funnel}</svg>
+                  {triagePending} RFQ{triagePending === 1 ? "" : "s"} to triage
+                </button>
+              )}
             </div>
             <div className="tb-r">
               <div className="pill">✦ On Full Send</div>

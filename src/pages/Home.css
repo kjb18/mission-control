@@ -60,8 +60,6 @@ body { font-family: var(--font); background: var(--bg); color: var(--t1); font-s
 .topbar { height: 56px; background: var(--white); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 20px; gap: 12px; flex-shrink: 0; box-shadow: 0 1px 0 rgba(0,0,0,.04); }
 .tb-greeting { flex: 1; min-width: 0; }
 .tb-title { font-size: 22px; font-weight: 700; color: var(--t1); line-height: 1.1; letter-spacing: -.02em; }
-.tb-brief { font-size: 12px; color: var(--blue); display: flex; align-items: center; gap: 4px; margin-top: 1px; }
-.tb-brief svg { width: 10px; height: 10px; stroke: var(--purple); fill: none; flex-shrink: 0; }
 .tb-r { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .pill { font-size: 10px; padding: 4px 10px; border-radius: 20px; background: linear-gradient(135deg, var(--blue-bdg), var(--purple-bdg)); color: var(--blue-dark); font-weight: 600; border: 1px solid rgba(59,130,246,.2); }
 .btn-s { font-size: 11px; padding: 6px 12px; border-radius: 7px; border: 1px solid var(--border); background: var(--white); color: var(--t2); cursor: pointer; font-weight: 500; transition: all .1s; }
@@ -93,8 +91,33 @@ body { font-family: var(--font); background: var(--bg); color: var(--t1); font-s
 .ch-a.pur { color: var(--purple); }
 
 /* ── ZONE 1: BUSINESS PULSE ── */
-.pulse { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; }
-.stat { background: var(--white); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-sm); padding: 8px 10px 7px; cursor: pointer; position: relative; overflow: hidden; transition: box-shadow .15s, transform .1s; }
+.glance { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; align-items: stretch; }
+.glance-col { display: flex; flex-direction: column; min-width: 0; }
+.pulse { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; flex: 1; }
+.cos { flex: 1; background: var(--white); border: 1px solid var(--border); border-top: 2px solid var(--purple-light); border-radius: 10px; box-shadow: var(--shadow-sm); padding: 10px 12px; min-width: 0; container-type: inline-size; }
+.cos-h { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--purple); margin-bottom: 4px; }
+.cos-list { list-style: none; }
+.cos-item { display: flex; align-items: center; gap: 8px; min-height: 28px; text-decoration: none; color: inherit; min-width: 0; }
+a.cos-item:hover .cos-t { color: var(--blue); }
+.cos-n { width: 16px; height: 16px; border-radius: 50%; background: var(--purple-bg); color: var(--purple); font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.cos-t { flex: 1; min-width: 0; font-size: 12px; font-weight: 500; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cos-d { flex-shrink: 0; font-size: 10px; color: var(--t3); }
+.cos-d.hot { color: var(--red); font-weight: 600; }
+/* Narrow panel (iPad portrait, iPhone): the due note moves under the name. */
+@container (max-width: 380px) {
+  .cos-item { display: grid; grid-template-columns: 16px minmax(0,1fr); column-gap: 8px; padding: 3px 0; align-content: center; }
+  .cos-t { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; }
+  .cos-d { grid-column: 2; line-height: 1.2; margin-top: -1px; }
+  .cos-n { align-self: start; margin-top: 1px; }
+}
+.cos-empty { font-size: 12px; color: var(--t3); padding: 4px 0; }
+.cos-warn { font-size: 10px; color: var(--red-dk); margin-top: 4px; }
+.cos-facts { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border-l); }
+.cos-fact { display: flex; gap: 8px; font-size: 10px; line-height: 1.7; }
+.cos-fact-l { width: 42px; flex-shrink: 0; font-weight: 700; color: var(--t2); text-decoration: none; }
+a.cos-fact-l { color: var(--blue); }
+.cos-fact-v { min-width: 0; color: var(--t3); }
+.stat { display: flex; flex-direction: column; justify-content: center; background: var(--white); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-sm); padding: 8px 10px 7px; cursor: pointer; position: relative; overflow: hidden; transition: box-shadow .15s, transform .1s; }
 .stat:hover { box-shadow: var(--shadow-md); transform: translateY(-1px); }
 .stat::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; border-radius: 10px 10px 0 0; }
 .stat.blue::before { background: linear-gradient(90deg, var(--blue), var(--blue-mid)); }
@@ -328,12 +351,10 @@ body { font-family: var(--font); background: var(--bg); color: var(--t1); font-s
 .hub2-fill { height: 3px; background: linear-gradient(90deg, var(--blue), var(--purple-light)); border-radius: 2px; }
 .hub2-streak { font-size: 11px; color: #f97316; font-weight: 600; white-space: nowrap; }
 
-/* ── Topbar brief: one line, full text on hover ── */
-.tb-brief { min-width: 0; }
-.tb-triage { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; font-family: var(--font); font-size: 10px; font-weight: 600; color: var(--amber-dk); background: var(--amber-bg); border: none; border-radius: 20px; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
+/* ── Triage button under the greeting ── */
+.tb-triage { display: inline-flex; align-items: center; gap: 4px; margin-top: 1px; font-family: var(--font); font-size: 10px; font-weight: 600; color: var(--amber-dk); background: var(--amber-bg); border: none; border-radius: 20px; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
 .tb-triage:hover { background: #fde68a; }
 .tb-triage svg { width: 10px; height: 10px; stroke: var(--amber-dk); fill: none; }
-.tb-brief-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 /* ── Crosshairs: today's featured target ── */
 .xh-feat { padding: 10px 14px; border-bottom: 1px solid var(--border-l); background: linear-gradient(135deg, rgba(124,58,237,.04), transparent); }
@@ -458,7 +479,9 @@ body { font-family: var(--font); background: var(--bg); color: var(--t1); font-s
 
   .page { display: flex; flex-direction: column; flex-wrap: nowrap; padding: 12px 12px calc(68px + env(safe-area-inset-bottom, 0px)); }
 
-  .pulse { grid-template-columns: repeat(2, 1fr); }
+  .glance { grid-template-columns: minmax(0, 1fr); }
+  .cos-item { min-height: 40px; }
+  .cos-fact { line-height: 2; }
   .focus-split { grid-template-columns: minmax(0, 1fr); }
   .focus-split-l { border-right: none; border-bottom: 1px solid #e4e9f5; }
 
