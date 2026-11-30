@@ -16,6 +16,8 @@ import { pickFields } from "../lib/taskFields";
 import { useHierarchy } from "../lib/hierarchy";
 import AgentStatusPanel from "../components/agents/AgentStatusPanel";
 import ChiefOfStaffPanel from "../components/ChiefOfStaffPanel";
+import { readSnapshot } from "../lib/missionSnapshot";
+import { manilaToday } from "../lib/dateUtils";
 
 /* =============================================================================
    Self-contained homepage — a direct port of the approved reference artifact
@@ -143,7 +145,6 @@ function formatPeso(n) {
   return `₱${Math.round(n)}`;
 }
 
-const UNANSWERED_STATUSES = ["intake_confirmed", "sourced"];
 const TASK_DOT_COLOR = "#0d9488";
 const pesoFull = (n) =>
   `₱${Number(n ?? 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -185,7 +186,7 @@ function sentences(text) {
 const RITUAL_KEY = "mc_morning_dismissed";
 const ZONE_ORDER_KEY = "mc_zone_order";
 const WEEKLY_DROPS_KEY = "mc_weekly_drops";
-const DEFAULT_ZONE_ORDER = ["pulse", "weekly", "work", "focus", "calendar"];
+const DEFAULT_ZONE_ORDER = ["weekly", "work", "focus", "calendar"];
 // Zones from earlier layouts. Their content now lives in the Today row ("work")
 // or the Focus Engine; a saved order naming them is migrated in loadZoneOrder.
 const RETIRED_ZONES = ["crosshairs", "hitlist", "brewing", "growth"];
@@ -219,9 +220,9 @@ function loadWidthPreset() {
     return "balanced";
   }
 }
-// The weekly plan is frozen in the second slot; only the other zones reorder.
+// The weekly plan is frozen in the first slot; only the other zones reorder.
 const FIXED_ZONE = "weekly";
-const FIXED_ZONE_INDEX = 1;
+const FIXED_ZONE_INDEX = 0;
 function withFixedZone(movable) {
   const order = movable.filter((id) => id !== FIXED_ZONE);
   order.splice(FIXED_ZONE_INDEX, 0, FIXED_ZONE);
@@ -772,7 +773,13 @@ export default function Home() {
   const todayISO = isoDate(getManilaDate());
 
   // ---- Data state -----------------------------------------------------------
-  const [pulse, setPulse] = useState({ rfqs: null, pos: null, pending: null, completed: null });
+  const [snapshot, setSnapshot] = useState(null);
+  const pulse = {
+    rfqs: snapshot?.pulse.rfqsUnanswered ?? null,
+    pos: snapshot?.pulse.posUndelivered ?? null,
+    pending: snapshot?.pulse.pendingPayment ?? null,
+    completed: snapshot?.pulse.completedThisYear ?? null,
+  };
   const [weekEvents, setWeekEvents] = useState({});
   // Days the visible 7-day window is shifted; 0 starts on this week's Sunday.
   const [dayOffset, setDayOffset] = useState(0);
@@ -825,26 +832,13 @@ export default function Home() {
   const [showRitual, setShowRitual] = useState(() => !ritualDismissed());
 
   // ---- Loaders ----------------------------------------------------------------
+  // Business Pulse and Chief of Staff share this one read.
+  const snapshotRequest = useRef(0);
   const loadPulse = useCallback(async () => {
-    const year = getManilaDate().getFullYear();
-    const [rfqs, pos, invoices, completed] = await Promise.all([
-      supabase.from("rfqs").select("id", { count: "exact", head: true }).in("status", UNANSWERED_STATUSES),
-      supabase.from("purchase_orders").select("id", { count: "exact", head: true }).neq("status", "delivered"),
-      supabase.from("invoices").select("amount").neq("status", "paid"),
-      supabase
-        .from("rfqs")
-        .select("id", { count: "exact", head: true })
-        .eq("status", "delivered")
-        .gte("created_at", manilaInstant(`${year}-01-01`).toISOString())
-        .lt("created_at", manilaInstant(`${year + 1}-01-01`).toISOString()),
-    ]);
-    [rfqs, pos, invoices, completed].forEach((r) => r.error && console.warn("[Home] pulse query failed:", r.error.message));
-    setPulse({
-      rfqs: rfqs.error ? null : rfqs.count ?? 0,
-      pos: pos.error ? null : pos.count ?? 0,
-      pending: invoices.error ? null : (invoices.data ?? []).reduce((s, i) => s + Number(i.amount ?? 0), 0),
-      completed: completed.error ? null : completed.count ?? 0,
-    });
+    const request = ++snapshotRequest.current;
+    const next = await readSnapshot(supabase, { today: manilaToday(), countTriage: countPendingTriage });
+    // A slower, older read must not overwrite a newer one.
+    if (request === snapshotRequest.current) setSnapshot(next);
   }, []);
 
   // ---- Auto-rejected quotation alerts (rfq_alerts, raised by the Pipeline page).
@@ -1033,9 +1027,12 @@ export default function Home() {
 
   // Re-fetch both hitlist sources every 5 minutes.
   useEffect(() => {
-    const id = setInterval(loadHitlist, 5 * 60 * 1000);
+    const id = setInterval(() => {
+      loadHitlist();
+      loadPulse();
+    }, 5 * 60 * 1000);
     return () => clearInterval(id);
-  }, [loadHitlist]);
+  }, [loadHitlist, loadPulse]);
 
   // Areas → projects → missions for the task panel (live tables, migration 0017).
   const { panel: hierarchy, reload: reloadHierarchy } = useHierarchy();
@@ -1508,7 +1505,7 @@ export default function Home() {
       return;
     }
     setPayFading((f) => ({ ...f, [inv.id]: true }));
-    setPulse((p) => ({ ...p, pending: p.pending == null ? p.pending : Math.max(0, p.pending - Number(inv.amount ?? 0)) }));
+    loadPulse();
     setTimeout(() => setPayInvoices((list) => (list ?? []).filter((x) => x.id !== inv.id)), 300);
   };
   const payTotal = (payInvoices ?? []).filter((i) => !payFading[i.id]).reduce((sum, i) => sum + Number(i.amount ?? 0), 0);
@@ -2246,53 +2243,6 @@ export default function Home() {
   };
 
   const zones = {
-    pulse: (
-      <div key="pulse" {...zoneProps("pulse")}>
-        <div className="glance">
-          <section className="glance-col" aria-label="Chief of Staff">
-            {zoneHead("pulse", "Chief of Staff", true)}
-            <ChiefOfStaffPanel
-              mits={mits.map((label, i) => ({ label, done: Boolean(mitState[i]?.done) }))}
-              refreshKey={hitlistSyncedAt?.getTime() ?? 0}
-            />
-          </section>
-          <section className="glance-col" aria-label="Business pulse">
-            <div className="zlbl zlbl-fixed">Business pulse</div>
-            <div className="pulse">
-              <div className="stat blue" onClick={() => navigate("/pipeline")}>
-                <div className="stat-n" style={{ color: "var(--red)" }}>{pulse.rfqs ?? "–"}</div>
-                <div className="stat-lbl">RFQs unanswered</div>
-                <div className="stat-lnk">↗ Pipeline</div>
-              </div>
-              <div className="stat blue" onClick={() => navigate("/pipeline")}>
-                <div className="stat-n" style={{ color: "var(--orange)" }}>{pulse.pos ?? "–"}</div>
-                <div className="stat-lbl">POs undelivered</div>
-                <div className="stat-lnk">↗ Pipeline</div>
-              </div>
-              <div className="stat amber" onClick={openPayDrawer}>
-                <div className="stat-n stat-n-peso" style={{ color: "var(--amber)" }}>{formatPeso(pulse.pending)}</div>
-                <div className="stat-lbl">Pending payment</div>
-                <div
-                  className="stat-lnk am"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    navigate("/ledger");
-                  }}
-                >
-                  ↗ Ledger
-                </div>
-              </div>
-              <div className="stat green" onClick={() => navigate("/pipeline")}>
-                <div className="stat-n" style={{ color: "var(--green)" }}>{pulse.completed ?? "–"}</div>
-                <div className="stat-lbl">Completed this year</div>
-                <div className="stat-lnk gr">↗ History</div>
-              </div>
-            </div>
-          </section>
-        </div>
-      </div>
-    ),
-
     weekly: (
       <div key="weekly" data-zone-id="weekly" className="zone-wrap">
         {zoneHead(
@@ -2723,15 +2673,60 @@ export default function Home() {
             </div>
           )}
 
-          <AgentStatusPanel />
-          <div className="page">
-            {zoneOrder.map((id) => (
-              <Fragment key={id}>
-                {zones[id]}
-                {/* The task bar is pinned directly below the (fixed) Weekly Plan. */}
-                {id === FIXED_ZONE && newTaskBar}
-              </Fragment>
-            ))}
+          <div className="home-split">
+            <aside className="cos-rail" aria-label="Chief of Staff">
+              <div className="zlbl zlbl-fixed pur">Chief of Staff</div>
+              <ChiefOfStaffPanel
+                snapshot={snapshot}
+                mits={mits.map((label, i) => ({ label, done: Boolean(mitState[i]?.done) }))}
+                formatMoney={formatPeso}
+              />
+            </aside>
+            <div className="home-col">
+              <AgentStatusPanel />
+              <section className="pulse-top" aria-label="Business pulse">
+                <div className="zlbl zlbl-fixed">Business pulse</div>
+                <div className="pulse">
+              <div className="stat blue" onClick={() => navigate("/pipeline")}>
+                <div className="stat-n" style={{ color: "var(--red)" }}>{pulse.rfqs ?? "–"}</div>
+                <div className="stat-lbl">RFQs unanswered</div>
+                <div className="stat-lnk">↗ Pipeline</div>
+              </div>
+              <div className="stat blue" onClick={() => navigate("/pipeline")}>
+                <div className="stat-n" style={{ color: "var(--orange)" }}>{pulse.pos ?? "–"}</div>
+                <div className="stat-lbl">POs undelivered</div>
+                <div className="stat-lnk">↗ Pipeline</div>
+              </div>
+              <div className="stat amber" onClick={openPayDrawer}>
+                <div className="stat-n stat-n-peso" style={{ color: "var(--amber)" }}>{formatPeso(pulse.pending)}</div>
+                <div className="stat-lbl">Pending payment</div>
+                <div
+                  className="stat-lnk am"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigate("/ledger");
+                  }}
+                >
+                  ↗ Ledger
+                </div>
+              </div>
+              <div className="stat green" onClick={() => navigate("/pipeline")}>
+                <div className="stat-n" style={{ color: "var(--green)" }}>{pulse.completed ?? "–"}</div>
+                <div className="stat-lbl">Completed this year</div>
+                <div className="stat-lnk gr">↗ History</div>
+              </div>
+                </div>
+              </section>
+              <div className="page">
+                {zoneOrder.map((id) => (
+                  <Fragment key={id}>
+                    {zones[id]}
+                    {/* The task bar is pinned directly below the (fixed) Weekly Plan. */}
+                    {id === FIXED_ZONE && newTaskBar}
+                  </Fragment>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
       </div>
