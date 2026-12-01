@@ -17,7 +17,7 @@ const GOOD = await signer.sign(claimsFor());
 const UNLISTED = await signer.sign(claimsFor(oauthToken("other-client", OWNER_EMAIL)));
 // Signed tokens that Supabase's /user endpoint would still accept.
 const SESSIONS = new Map([GOOD, UNLISTED].map((t) => [t, JSON.parse(Buffer.from(t.split(".")[1], "base64url"))]));
-const RPC_ARGS = { agent_get_config: ["p_agent_id"], agent_log_run: ["p_agent_id", "p_run"] };
+const RPC_ARGS = { agent_get_config: ["p_agent_id"], agent_log_run: ["p_agent_id", "p_run"], agent_add_rfq: ["p_agent_id", "p_rfq"] };
 let db;
 
 // Stands in for Supabase's HTTP layer only; the database functions are real.
@@ -110,13 +110,13 @@ test("the sign-in metadata names this server and Supabase Auth", async () => {
   assert.equal(at("/other").status, 404);
 });
 
-test("initializes and lists exactly the two Phase 1 tools", async () => {
+test("initializes and lists exactly the three agent tools", async () => {
   const init = await rpc("initialize", {
     protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" },
   });
   assert.equal(init.result.serverInfo.name, "mission-control");
   const list = await rpc("tools/list", {});
-  assert.deepEqual(list.result.tools.map((t) => t.name).sort(), ["get_agent_config", "log_run"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name).sort(), ["add_triage_rfq", "get_agent_config", "log_run"]);
 });
 
 test("get_agent_config returns the switch and the trust rule", async () => {
@@ -156,6 +156,27 @@ test("input outside the schema never reaches the database", async () => {
   });
   assert.ok(reply.error || reply.result.isError);
   assert.equal(await runCount(), start);
+});
+
+const NEW_RFQ = {
+  gmail_thread_id: "18fmcp01", client_name: "Example Buyer", subject: "Two valves", verdict: "go", reason: "In scope.",
+};
+const queued = async () => (await db.query("select count(*)::int as n from public.triage_queue")).rows[0].n;
+
+test("add_triage_rfq adds one pending entry for the RFQ checker only", async () => {
+  assert.deepEqual(toolJson(await callTool("add_triage_rfq", NEW_RFQ)), { status: "added" });
+  assert.deepEqual(toolJson(await callTool("add_triage_rfq", NEW_RFQ)), { status: "duplicate" });
+  // The tool takes no agent id, so a caller cannot choose one.
+  assert.equal(await queued(), 1);
+});
+
+test("add_triage_rfq refuses an unlisted client and bad input", async () => {
+  const start = await queued();
+  const other = { ...NEW_RFQ, gmail_thread_id: "18fmcp02" };
+  assert.match((await callTool("add_triage_rfq", other, UNLISTED)).content[0].text, /not allowed/);
+  const reply = await rpc("tools/call", { name: "add_triage_rfq", arguments: { ...other, verdict: "accept" } });
+  assert.ok(reply.error || reply.result.isError);
+  assert.equal(await queued(), start);
 });
 
 const LIST = { jsonrpc: "2.0", id: 1, method: "tools/list" };
