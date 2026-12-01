@@ -13,7 +13,13 @@ before(async () => {
     ('project_url', 'https://ref.supabase.co'), ('dispatch_secret', 'test-only-value')`);
 });
 
-test("both jobs are scheduled", async () => {
+test("the missed-run check can be applied on its own, with no alert delivery", async () => {
+  const alone = await createDb({ skip: (file) => file.includes("alert_dispatch") });
+  const { rows } = await alone.query("select jobname, schedule from cron.job");
+  assert.deepEqual(rows, [{ jobname: "agent-check-missed", schedule: "*/5 * * * *" }]);
+});
+
+test("both jobs are scheduled once every migration has run", async () => {
   const { rows } = await db.query("select jobname, schedule from cron.job order by jobname");
   assert.deepEqual(rows, [
     { jobname: "agent-check-missed", schedule: "*/5 * * * *" },

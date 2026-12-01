@@ -10,7 +10,8 @@ Replace `<app>` with your production Mission Control address.
 - Still to do by hand: Supabase, Authentication, Sign In / Providers: turn **off** "Allow new users to sign up".
 
 ## A. Publish the app and tables
-1. SQL Editor: run `0030_agent_monitoring.sql`, then `0031_agent_functions.sql`. Do **not** run 0032 yet.
+1. SQL Editor: run `0030_agent_monitoring.sql`, then `0031_agent_functions.sql`. Run `0032_agent_missed_check.sql` to turn on
+   missed-run checks. Do **not** run 0033 yet.
 2. Update the functions, from the repo folder on branch `feat/agents-phase-1`:
 
 ```bash
@@ -98,7 +99,7 @@ update public.app_settings set alert_channel_map = jsonb_set(alert_channel_map, 
   '{"list_id":"paste-list-id","assignee_id":"paste-user-id"}') where id = true;
 ```
 
-6. Close old test alerts, then run `0032_agent_schedules.sql`:
+6. Close old test alerts, then run `0033_agent_alert_dispatch.sql`:
 
 ```sql
 update public.alerts set delivered_at = now() where delivered_at is null;
