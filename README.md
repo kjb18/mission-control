@@ -631,7 +631,8 @@ homepage. Setup, security checks and acceptance tests are in
   secrets: `DISPATCH_SECRET`, `NTFY_TOPIC`, `APP_URL`, `CLICKUP_API_KEY`, and
   optionally `NTFY_TOKEN`, `NTFY_SERVER`.
 - **Migrations:** `0029_agent_access`, `0030_agent_monitoring`,
-  `0031_agent_functions`, `0032_agent_schedules`, in that order.
+  `0031_agent_functions`, `0032_agent_missed_check`,
+  `0033_agent_alert_dispatch` (alert delivery, not applied yet), in that order.
 - **Tests:** `npm test` runs the migrations in an in-memory Postgres.
 
 ## Settings (`/settings`)

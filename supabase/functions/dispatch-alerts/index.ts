@@ -1,6 +1,6 @@
 // Supabase Edge Function: dispatch-alerts
 //
-// Called every minute by pg_cron (migration 0032) while alerts are waiting.
+// Called every minute by pg_cron (migration 0033) while alerts are waiting.
 // There is no user session, so it must be deployed with --no-verify-jwt and
 // is protected by the x-dispatch-secret header instead.
 //
