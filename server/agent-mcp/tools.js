@@ -1,4 +1,4 @@
-// The two Phase 1 agent tools. Each one calls a database function as the
+// The agent tools. Each one calls a database function as the
 // connecting client, so this server holds no service credential.
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
@@ -26,6 +26,21 @@ const RUN_FIELDS = z.object({
   output_url: z.string().max(2000).startsWith("https://").optional(),
   messages_read: z.array(z.uuid()).max(50).optional(),
   message_responses: z.array(z.object({ id: z.uuid(), response: z.string().max(4000) })).max(50).optional(),
+});
+
+// No agent id: the server fixes it, and the database allows no other.
+const NEW_RFQ = z.object({
+  gmail_thread_id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).describe("The Gmail thread id of the request"),
+  client_name: z.string().min(1).max(200),
+  buyer: z.string().max(200).optional().describe("Requester name and role"),
+  from_email: z.string().max(200).optional(),
+  rfq_number: z.string().max(200).optional().describe("The client's reference exactly as written. Leave out if there is none"),
+  subject: z.string().min(1).max(300).describe("One plain line saying what is requested"),
+  items: z.array(z.string().max(200)).max(12).optional().describe('One per line item, "quantity unit: description"'),
+  closing_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Asia/Manila. Leave out if none is stated"),
+  documents: z.string().max(300).optional().describe("Special documents or conditions"),
+  verdict: z.enum(["go", "go_with_clarification", "decline"]),
+  reason: z.string().min(1).max(600),
 });
 
 const reply = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
@@ -77,6 +92,19 @@ export function buildServer(context) {
     },
     async ({ agent_id, ...run }) => {
       const { data, failure } = await callFunction(context, "agent_log_run", { p_agent_id: agent_id, p_run: run });
+      return failure ? refusal(failure) : reply(data);
+    }
+  );
+
+  server.registerTool(
+    "add_triage_rfq",
+    {
+      description:
+        "Add one new client RFQ to Mission Control Triage, where the owner decides on it. It only adds a waiting entry: it cannot change, accept or delete anything. Returns added, duplicate, paused or limit.",
+      inputSchema: NEW_RFQ,
+    },
+    async (rfq) => {
+      const { data, failure } = await callFunction(context, "agent_add_rfq", { p_agent_id: "rfq-triage", p_rfq: rfq });
       return failure ? refusal(failure) : reply(data);
     }
   );
