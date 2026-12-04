@@ -14,17 +14,22 @@ before(async () => {
 });
 
 test("the missed-run check can be applied on its own, with no alert delivery", async () => {
-  const alone = await createDb({ skip: (file) => file.includes("alert_dispatch") });
+  const alone = await createDb({ skip: (file) => file.includes("alert_dispatch") || file.includes("barracks") });
   const { rows } = await alone.query("select jobname, schedule from cron.job");
   assert.deepEqual(rows, [{ jobname: "agent-check-missed", schedule: "*/5 * * * *" }]);
 });
 
-test("both jobs are scheduled once every migration has run", async () => {
+test("every job is scheduled once every migration has run", async () => {
   const { rows } = await db.query("select jobname, schedule from cron.job order by jobname");
   assert.deepEqual(rows, [
     { jobname: "agent-check-missed", schedule: "*/5 * * * *" },
     { jobname: "agent-dispatch-alerts", schedule: "* * * * *" },
+    { jobname: "pipeline-closing-check", schedule: "7 * * * *" },
   ]);
+});
+
+test("the RFQ closing job's command runs", async () => {
+  await db.exec(await command("pipeline-closing-check"));
 });
 
 test("the missed-run job's command runs", async () => {

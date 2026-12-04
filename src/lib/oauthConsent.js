@@ -17,7 +17,7 @@ export const redirectHost = (uri) => parse(uri)?.host || "an unreadable address"
 export function consentWarnings(details, isAllowed) {
   const warnings = [];
   if (!isAllowed) {
-    warnings.push("This client is not on your allowed agent list, so it will not be able to use the agent tools.");
+    warnings.push("This client is on neither your agent list nor your Barracks list, so it will not be able to use any Mission Control tools.");
   }
   const url = parse(details.redirect_uri);
   if (url?.protocol !== "https:" || url.host !== CLAUDE_HOST) {

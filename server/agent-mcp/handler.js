@@ -2,6 +2,7 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { authenticate, isConfigured, json } from "./auth.js";
 import { buildServer } from "./tools.js";
+import { buildConsoleServer } from "./console-tools.js";
 import { clean, logLine, requestFields } from "./log.js";
 
 export { protectedResourceResponse, notFoundResponse } from "./auth.js";
@@ -17,8 +18,17 @@ async function describeCall(request) {
   }
 }
 
-export async function handleMcp(request, env, fetchImpl = (url, init) => fetch(url, init), log = logLine) {
-  const entry = { route: "mcp", ...requestFields(request) };
+export function handleMcp(request, env, fetchImpl = (url, init) => fetch(url, init), log = logLine) {
+  return serve(request, env, fetchImpl, log, "mcp", buildServer);
+}
+
+/** The Barracks console: owner tools on a separate connector. */
+export function handleConsole(request, env, fetchImpl = (url, init) => fetch(url, init), log = logLine) {
+  return serve(request, env, fetchImpl, log, "console-mcp", buildConsoleServer);
+}
+
+async function serve(request, env, fetchImpl, log, route, build) {
+  const entry = { route, ...requestFields(request) };
   const protocol = clean(request.headers.get("MCP-Protocol-Version"));
   const done = (res, extra) => {
     log({ ...entry, protocol, status: res.status, ...extra });
@@ -32,7 +42,7 @@ export async function handleMcp(request, env, fetchImpl = (url, init) => fetch(u
   // Read only after sign-in, so strangers cannot make the server parse a body.
   const call = { auth: reason, client: clean(claims.client_id), ...(await describeCall(request)) };
   try {
-    const res = await createMcpHandler(() => buildServer({ env, token, fetchImpl })).fetch(request);
+    const res = await createMcpHandler(() => build({ env, token, fetchImpl })).fetch(request);
     return done(res, call);
   } catch (e) {
     done({ status: 500 }, { ...call, error: clean(e?.name) });
