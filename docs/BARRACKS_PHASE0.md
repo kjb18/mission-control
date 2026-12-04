@@ -63,3 +63,37 @@ get_barracks, get_agent_detail, set_orders, send_message, set_enabled, set_auton
 1. Review and approve migration 0035 before it is applied to Supabase.
 2. Add the console connector in claude.ai settings with the URL given at that time.
 3. Nothing else changes for RFQ Triage, which keeps working throughout.
+
+## 8. Built on this branch (2026-12-05), awaiting review
+
+| Piece | File |
+|---|---|
+| Migration: roster of 17 agents with units, emblems and explicit allowed_actions; activity_log; deal and pipeline triggers; urgent alerts (PO received, client chaser, RFQ closing within 2 days, hourly check); agent actions; console allow-list and console functions | supabase/migrations/0035_barracks.sql |
+| Agent tools: advance_status, add_note, add_task, propose_change, record_delivery, report_chaser | server/agent-mcp/tools.js |
+| Console tools: get_barracks, get_agent_detail, set_orders, send_message, set_enabled, decide_approval, get_pipeline_movements, revert_change | server/agent-mcp/console-tools.js, functions/api/console-mcp.js |
+| Sign-in metadata for both endpoints | server/agent-mcp/auth.js, server/agent-mcp/handler.js |
+| Consent page recognises Barracks clients | src/pages/OAuthConsent.jsx, src/lib/oauthConsent.js |
+| Tests: 18 new, 140 total, all passing; lint has no errors; production build succeeds | tests/db/barracks.test.js, tests/consoleMcp.test.js |
+
+Decisions encoded:
+
+1. Each agent may take only the actions in its allowed_actions list; every other write is refused. Prices and new clients always go through propose_change. No agent can delete anything.
+2. Status moves are forward only (intake, sourcing, quoted, awarded, delivered, invoiced). Declined and rejected stay owner-only.
+3. Alert text is fixed and never carries client names, prices or RFQ details.
+4. record_delivery reads "30 days", "Net 45" and "COD" from the deal's payment terms. Other wording leaves the due date unset and says so.
+5. New agents are seeded switched off and unmonitored, so no missed-run alerts fire until each is built.
+
+## 9. Khalil's steps to go live (after approving this branch)
+
+1. Merge barracks/phase-0 into main. Cloudflare Pages deploys /api/console-mcp.
+2. Supabase, SQL Editor: run supabase/migrations/0035_barracks.sql.
+3. Supabase, Authentication, OAuth Apps: add a second client named `Claude Barracks`, type Confidential, redirect URI `https://claude.ai/api/mcp/auth_callback`, Token Endpoint Auth Method `client_secret_post`. Paste the secret only into Claude.
+4. SQL Editor, with that client ID:
+
+```sql
+insert into public.console_oauth_clients (client_id, label)
+values ('paste-barracks-client-id', 'Claude Barracks');
+```
+
+5. Claude, Settings, Connectors, Add custom connector: name `Mission Control Barracks`, URL `https://mission-control-37t.pages.dev/api/console-mcp`, use your own OAuth client, paste the ID and secret. The consent page should describe the Barracks console and show no warning.
+6. Never attach `Mission Control Barracks` to a scheduled task. Scheduled tasks keep using `Mission Control`.

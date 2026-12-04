@@ -7,6 +7,8 @@ import { clean, logLine, requestFields } from "./log.js";
 
 const METADATA_PATH = "/.well-known/oauth-protected-resource";
 export const MCP_PATH = "/api/mcp";
+export const CONSOLE_PATH = "/api/console-mcp";
+const RESOURCE_PATHS = [MCP_PATH, CONSOLE_PATH];
 
 export const json = (body, status = 200, headers = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
@@ -34,21 +36,24 @@ export function notFoundResponse(request, log = logLine) {
 function metadata(request, env) {
   const url = new URL(request.url);
   const suffix = url.pathname.slice(METADATA_PATH.length).replace(/\/+$/, "");
-  if (suffix !== "" && suffix !== MCP_PATH) return json({ error: "Not found" }, 404);
+  if (suffix !== "" && !RESOURCE_PATHS.includes(suffix)) return json({ error: "Not found" }, 404);
   if (!isConfigured(env)) return json({ error: "Server is not configured" }, 503);
   return json({
     // Must equal the URL typed into the Claude connector.
-    resource: `${url.origin}${MCP_PATH}`,
+    resource: `${url.origin}${suffix || MCP_PATH}`,
     authorization_servers: [`${supabaseBase(env)}/auth/v1`],
     scopes_supported: ["email"],
     bearer_methods_supported: ["header"],
   });
 }
 
-const signInRequired = (request) =>
-  json({ error: "Sign in required" }, 401, {
-    "WWW-Authenticate": `Bearer resource_metadata="${new URL(request.url).origin}${METADATA_PATH}${MCP_PATH}"`,
+const signInRequired = (request) => {
+  const url = new URL(request.url);
+  const path = RESOURCE_PATHS.includes(url.pathname) ? url.pathname : MCP_PATH;
+  return json({ error: "Sign in required" }, 401, {
+    "WWW-Authenticate": `Bearer resource_metadata="${url.origin}${METADATA_PATH}${path}"`,
   });
+};
 
 const unavailable = () => json({ error: "Sign-in service is unavailable" }, 503);
 
