@@ -110,13 +110,16 @@ test("the sign-in metadata names this server and Supabase Auth", async () => {
   assert.equal(at("/other").status, 404);
 });
 
-test("initializes and lists exactly the three agent tools", async () => {
+test("initializes and lists exactly the agent tools", async () => {
   const init = await rpc("initialize", {
     protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" },
   });
   assert.equal(init.result.serverInfo.name, "mission-control");
   const list = await rpc("tools/list", {});
-  assert.deepEqual(list.result.tools.map((t) => t.name).sort(), ["add_triage_rfq", "get_agent_config", "log_run"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name).sort(), [
+    "add_note", "add_task", "add_triage_rfq", "advance_status", "get_agent_config", "log_run",
+    "propose_change", "record_delivery", "report_chaser",
+  ]);
 });
 
 test("get_agent_config returns the switch and the trust rule", async () => {

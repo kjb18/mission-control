@@ -11,6 +11,7 @@ export default function OAuthConsent() {
   const authorizationId = params.get("authorization_id");
   const [details, setDetails] = useState(null);
   const [isAllowed, setIsAllowed] = useState(false);
+  const [isConsole, setIsConsole] = useState(false);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -25,14 +26,16 @@ export default function OAuthConsent() {
         window.location.assign(data.redirect_url);
         return;
       }
-      const { data: row, error: listError } = await supabase
-        .from("agent_oauth_clients")
-        .select("client_id")
-        .eq("client_id", data.client.id)
-        .maybeSingle();
-      if (listError) throw listError;
+      // Agents and the Barracks console are separate allow-lists (migration 0035).
+      const [agentList, consoleList] = await Promise.all([
+        supabase.from("agent_oauth_clients").select("client_id").eq("client_id", data.client.id).maybeSingle(),
+        supabase.from("console_oauth_clients").select("client_id").eq("client_id", data.client.id).maybeSingle(),
+      ]);
+      if (agentList.error) throw agentList.error;
+      if (consoleList.error) throw consoleList.error;
       if (cancelled) return;
-      setIsAllowed(Boolean(row));
+      setIsAllowed(Boolean(agentList.data || consoleList.data));
+      setIsConsole(Boolean(consoleList.data) && !agentList.data);
       setDetails(data);
     }
     load().catch((e) => !cancelled && setError(e.message));
@@ -71,8 +74,9 @@ export default function OAuthConsent() {
               be sent back to <strong className="text-white">{redirectHost(details.redirect_uri)}</strong>.
             </p>
             <p className="mt-2 text-[13px] text-ink-secondary">
-              Mission Control lets an allowed connection read agent settings, instructions and messages, answer
-              messages and log runs. One connection covers all your agents.
+              {isConsole
+                ? "This is the Barracks console: it can read every agent, set standing orders, send messages, switch agents on and off, decide proposals and undo pipeline changes. Connect it only to your own Claude account, never to a scheduled task."
+                : "Mission Control lets an allowed connection read agent settings, instructions and messages, answer messages and log runs. One connection covers all your agents."}
             </p>
             {consentWarnings(details, isAllowed).map((w) => (
               <p key={w} className="mt-3 rounded-lg border border-amber-300 bg-amber-100 p-3 text-[13px] text-amber-800">

@@ -15,7 +15,7 @@ test("an allowed Claude client has no warnings", () => {
 
 test("warns when the client is not on the allowed list", () => {
   const [w] = consentWarnings(claude, false);
-  assert.match(w, /not on your allowed agent list/);
+  assert.match(w, /neither your agent list nor your Barracks list/);
 });
 
 test("warns when the sign-in goes anywhere other than claude.ai over https", () => {
