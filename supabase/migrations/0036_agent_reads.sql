@@ -13,6 +13,12 @@ update public.agents set allowed_actions = allowed_actions || '{read_pipeline}'
     and not ('read_pipeline' = any(allowed_actions));
 update public.agents set allowed_actions = '{read_team,read_pipeline}'
   where id in ('morning-brief','weekly-summary');
+-- Nudge folds Claude Convo's findings into its list; Gatekeeper checks
+-- whether a cold sender is already a client.
+update public.agents set allowed_actions = allowed_actions || '{read_team}'
+  where id = 'nudge' and not ('read_team' = any(allowed_actions));
+update public.agents set allowed_actions = allowed_actions || '{read_pipeline}'
+  where id = 'gatekeeper' and not ('read_pipeline' = any(allowed_actions));
 
 -- Deals, tasks and projects with no movement for p_days, oldest first.
 create or replace function public.agent_list_stale(p_agent_id text, p_days integer)
