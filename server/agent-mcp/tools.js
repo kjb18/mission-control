@@ -186,6 +186,41 @@ export function buildServer(context) {
     "agent_list_receivables",
     ({ agent_id }) => ({ p_agent_id: agent_id }));
 
+  action("record_po",
+    "Record a client purchase order on its deal: PO number, date and payment terms. Moves the deal to awarded (forward only) and alerts the owner. Refused if the deal already has a different PO.",
+    z.object({ agent_id: AGENT_ID, deal_id: DEAL_ID, po_number: z.string().min(1).max(60),
+      po_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Asia/Manila"),
+      payment_terms: z.string().max(200).optional().describe("Exactly as written on the PO") }),
+    "agent_record_po",
+    ({ agent_id, deal_id, po_number, po_date, payment_terms }) => ({
+      p_agent_id: agent_id, p_deal_id: deal_id, p_po_number: po_number, p_po_date: po_date,
+      p_payment_terms: payment_terms ?? null }));
+
+  action("list_dormant_prospects",
+    "Prospect companies with no touchpoint for the given number of days, largest estimated value first. Read only.",
+    z.object({ agent_id: AGENT_ID, days: z.number().int().min(7).max(730).describe("For example 90") }),
+    "agent_list_dormant_prospects",
+    ({ agent_id, days }) => ({ p_agent_id: agent_id, p_days: days }));
+
+  action("find_suppliers",
+    "Find active suppliers in Mission Control by name, category or notes, with their rating and last quote date. Read only.",
+    z.object({ agent_id: AGENT_ID, query: z.string().min(2).max(200) }),
+    "agent_find_suppliers",
+    ({ agent_id, query }) => ({ p_agent_id: agent_id, p_query: query }));
+
+  action("list_supplier_prices",
+    "Latest supplier price per part with its age in days. stale_days 0 lists all; 90 lists prices at least 90 days old. Read only.",
+    z.object({ agent_id: AGENT_ID, stale_days: z.number().int().min(0).max(3650),
+      query: z.string().max(200).optional().describe("Part number or description words") }),
+    "agent_list_supplier_prices",
+    ({ agent_id, stale_days, query }) => ({ p_agent_id: agent_id, p_stale_days: stale_days, p_query: query ?? null }));
+
+  action("get_month_summary",
+    "One calendar month's figures: RFQs by client, POs received, invoiced amount, gross profit, deliveries, open receivables and quotes. Read only.",
+    z.object({ agent_id: AGENT_ID, month: z.string().regex(/^\d{4}-\d{2}$/).describe("For example 2026-11") }),
+    "agent_month_summary",
+    ({ agent_id, month }) => ({ p_agent_id: agent_id, p_month: `${month}-01` }));
+
   action("get_team_report",
     "Every other agent's runs in the last 24 hours, proposals waiting and urgent pipeline moves. Read only.",
     z.object({ agent_id: AGENT_ID }),

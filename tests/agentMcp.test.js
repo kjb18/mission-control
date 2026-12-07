@@ -117,8 +117,9 @@ test("initializes and lists exactly the agent tools", async () => {
   assert.equal(init.result.serverInfo.name, "mission-control");
   const list = await rpc("tools/list", {});
   assert.deepEqual(list.result.tools.map((t) => t.name).sort(), [
-    "add_note", "add_task", "add_triage_rfq", "advance_status", "find_deals", "get_agent_config",
-    "get_team_report", "list_receivables", "list_stale", "log_run", "propose_change", "record_delivery", "report_chaser",
+    "add_note", "add_task", "add_triage_rfq", "advance_status", "find_deals", "find_suppliers", "get_agent_config", "get_month_summary",
+    "get_team_report", "list_dormant_prospects", "list_receivables", "list_stale", "list_supplier_prices", "log_run",
+    "propose_change", "record_delivery", "record_po", "report_chaser",
   ]);
 });
 
