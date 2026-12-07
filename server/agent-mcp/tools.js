@@ -151,11 +151,15 @@ export function buildServer(context) {
     ({ agent_id, ...proposal }) => ({ p_agent_id: agent_id, p_proposal: proposal }));
 
   action("record_delivery",
-    "Record a delivery receipt (DR) for a deal. Sets the deal to delivered and the payment due date from its payment terms.",
+    "Record a delivery receipt (DR) for a deal. Sets the deal to delivered and the payment due date from its payment terms; terms you pass fill in only when the deal has none.",
     z.object({ agent_id: AGENT_ID, deal_id: DEAL_ID, dr_number: z.string().min(1).max(60),
-      delivery_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Asia/Manila") }),
+      delivery_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Asia/Manila"),
+      payment_terms: z.string().max(200).optional().describe('From the PO or quotation, for example "30 days upon delivery"'),
+      po_number: z.string().max(60).optional().describe("The client's PO number on the DR") }),
     "agent_record_delivery",
-    ({ agent_id, deal_id, dr_number, delivery_date }) => ({ p_agent_id: agent_id, p_deal_id: deal_id, p_dr_number: dr_number, p_delivery_date: delivery_date }));
+    ({ agent_id, deal_id, dr_number, delivery_date, payment_terms, po_number }) => ({
+      p_agent_id: agent_id, p_deal_id: deal_id, p_dr_number: dr_number, p_delivery_date: delivery_date,
+      p_payment_terms: payment_terms ?? null, p_po_number: po_number ?? null }));
 
   action("report_chaser",
     "Report that a client has followed up asking for an update on an RFQ. Sends the owner an urgent alert.",
@@ -171,10 +175,16 @@ export function buildServer(context) {
     ({ agent_id, days }) => ({ p_agent_id: agent_id, p_days: days }));
 
   action("find_deals",
-    "Find deals by RFQ reference or client name, to match an email to a deal. Read only.",
+    "Find deals by RFQ reference, client PO number or client name, to match an email or document to a deal. Read only.",
     z.object({ agent_id: AGENT_ID, query: z.string().min(3).max(200) }),
     "agent_find_deals",
     ({ agent_id, query }) => ({ p_agent_id: agent_id, p_query: query }));
+
+  action("list_receivables",
+    "Delivered or invoiced deals not yet paid, due within 7 days or overdue, with the reminder due today (due_today, plus_7, plus_14). Read only.",
+    z.object({ agent_id: AGENT_ID }),
+    "agent_list_receivables",
+    ({ agent_id }) => ({ p_agent_id: agent_id }));
 
   action("get_team_report",
     "Every other agent's runs in the last 24 hours, proposals waiting and urgent pipeline moves. Read only.",
