@@ -36,7 +36,7 @@ test("the team report shows other agents' runs", async () => {
 
 test("an agent without the read grant is refused", async () => {
   await assert.rejects(agent(() => db.query("select public.agent_get_team_report('collections')")), /action not allowed/);
-  await assert.rejects(agent(() => db.query("select public.agent_list_stale('business-advisor', 30)")), /action not allowed/);
+  await assert.rejects(agent(() => db.query("select public.agent_list_stale('events-assistant', 30)")), /action not allowed/);
 });
 
 test("a switched-off agent reads nothing", async () => {

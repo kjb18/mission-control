@@ -59,5 +59,5 @@ test("next_weekday moves Saturday and Sunday to Monday", async () => {
 });
 
 test("an agent without the pipeline grant cannot read receivables", async () => {
-  await assert.rejects(agent(() => db.query("select public.agent_list_receivables('business-advisor')")), /not allowed/);
+  await assert.rejects(agent(() => db.query("select public.agent_list_receivables('events-assistant')")), /not allowed/);
 });
