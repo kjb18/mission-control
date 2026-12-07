@@ -49,6 +49,7 @@ export const refusal = (text) => ({ isError: true, content: [{ type: "text", tex
 /** Turns a database error into a message that reveals nothing internal. */
 function explain(code) {
   if (code === "42501") return "This connection is not allowed to use Mission Control agent tools.";
+  if (code === "28000") return "Barracks not linked: changes need the linked Barracks app. Nothing was changed.";
   if (code === "P0002") return "Mission Control does not know that agent or run.";
   return "Mission Control could not complete the request.";
 }
