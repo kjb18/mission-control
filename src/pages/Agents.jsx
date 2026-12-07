@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { EmptyState, PageHeader, StatCard } from "../components/ui";
 import { BARRACKS_URL } from "../lib/barracks";
 import AgentCard from "../components/agents/AgentCard";
+import BarracksLink from "../components/agents/BarracksLink";
 import AgentDrawer from "../components/agents/AgentDrawer";
 import ApprovalQueue from "../components/agents/ApprovalQueue";
 import AccessAndAlerts from "../components/agents/AccessAndAlerts";
@@ -63,6 +64,7 @@ export default function Agents() {
           </span>
           <span aria-hidden="true">↗</span>
         </a>
+        <BarracksLink />
         {error && (
           <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-[13px] text-red-700">
             Couldn&apos;t refresh agents: {error.message}. Anything shown below may be out of date.

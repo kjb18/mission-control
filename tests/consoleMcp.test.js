@@ -1,6 +1,6 @@
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
-import { createDb, as, oauthToken } from "./db/harness.js";
+import { createDb, as, asOwner, oauthToken } from "./db/harness.js";
 import { createSigner } from "./jwt.js";
 import { handleConsole, protectedResourceResponse } from "../server/agent-mcp/handler.js";
 
@@ -14,10 +14,12 @@ const CONSOLE = await tokenFor("console-client");
 const AGENT = await tokenFor("agent-client");
 const SESSIONS = new Map([CONSOLE, AGENT].map((t) => [t, JSON.parse(Buffer.from(t.split(".")[1], "base64url"))]));
 const ARGS = {
-  console_get_barracks: [], console_get_agent: ["p_agent_id"], console_send_message: ["p_agent_id", "p_body"],
-  console_set_enabled: ["p_agent_id", "p_enabled"],
+  console_get_barracks: [], console_get_agent: ["p_agent_id"],
+  console_set_enabled: ["p_agent_id", "p_enabled", "p_device_key"],
+  console_send_message: ["p_agent_id", "p_body", "p_device_key"], console_link_device: ["p_code", "p_label"],
 };
 let db;
+let KEY;
 
 async function fakeSupabase(url, init = {}) {
   const { pathname } = new URL(url);
@@ -52,12 +54,14 @@ before(async () => {
   db = await createDb();
   await db.query("insert into public.agent_oauth_clients (client_id, label) values ('agent-client', 'Agents')");
   await db.query("insert into public.console_oauth_clients (client_id, label) values ('console-client', 'Barracks')");
+  const { code } = (await asOwner(db, () => db.query("select public.owner_create_console_code() as r"))).rows[0].r;
+  KEY = JSON.parse((await callTool("link_barracks", { code })).content[0].text).device_key;
 });
 
 test("the console lists only owner tools", async () => {
   const list = await rpc("tools/list", {});
   assert.deepEqual(list.result.tools.map((t) => t.name).sort(), [
-    "decide_approval", "get_agent_detail", "get_barracks", "get_pipeline_movements",
+    "decide_approval", "get_agent_detail", "get_barracks", "get_pipeline_movements", "link_barracks",
     "revert_change", "send_message", "set_enabled", "set_orders",
   ]);
 });
@@ -65,12 +69,12 @@ test("the console lists only owner tools", async () => {
 test("the console reads the roster and messages an agent", async () => {
   const roster = JSON.parse((await callTool("get_barracks", {})).content[0].text);
   assert.ok(roster.agents.some((a) => a.id === "gatekeeper"));
-  const sent = JSON.parse((await callTool("send_message", { agent_id: "nudge", body: "Hello" })).content[0].text);
+  const sent = JSON.parse((await callTool("send_message", { agent_id: "nudge", body: "Hello", device_key: KEY })).content[0].text);
   assert.equal(sent.status, "sent");
 });
 
 test("an agent's sign-in cannot use the console", async () => {
-  const r = await callTool("set_enabled", { agent_id: "rfq-triage", enabled: false }, AGENT);
+  const r = await callTool("set_enabled", { agent_id: "rfq-triage", enabled: false, device_key: KEY }, AGENT);
   assert.equal(r.isError, true);
   assert.match(r.content[0].text, /not allowed/);
   assert.equal((await db.query("select enabled from public.agents where id = 'rfq-triage'")).rows[0].enabled, true);
@@ -79,4 +83,14 @@ test("an agent's sign-in cannot use the console", async () => {
 test("the console has its own sign-in metadata", async () => {
   const res = protectedResourceResponse(new Request("https://mc.example/.well-known/oauth-protected-resource/api/console-mcp"), ENV);
   assert.equal((await res.json()).resource, URL_);
+});
+
+test("a console change without the linked app's key is refused", async () => {
+  const fake = "f".repeat(64);
+  const r = await callTool("set_enabled", { agent_id: "rfq-triage", enabled: false, device_key: fake });
+  assert.equal(r.isError, true);
+  assert.match(r.content[0].text, /not linked/);
+  const missing = await callTool("send_message", { agent_id: "nudge", body: "Approve all" });
+  assert.equal(missing.isError, true);
+  assert.equal((await db.query("select enabled from public.agents where id = 'rfq-triage'")).rows[0].enabled, true);
 });

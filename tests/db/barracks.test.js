@@ -8,11 +8,14 @@ const all = async (sql, params) => (await db.query(sql, params)).rows;
 const agent = (fn) => asClient(db, "agent-client", fn);
 const consoleUser = (fn) => asClient(db, "console-client", fn);
 const call = async (sql, params) => (await one(sql, params)).r;
+let KEY;
 
 before(async () => {
   db = await createDb();
   await db.query("insert into public.agent_oauth_clients (client_id, label) values ('agent-client', 'Agents')");
   await db.query("insert into public.console_oauth_clients (client_id, label) values ('console-client', 'Barracks')");
+  const { code } = await asOwner(db, () => call("select public.owner_create_console_code() as r"));
+  KEY = (await consoleUser(() => call("select public.console_link_device($1, 'Test') as r", [code]))).device_key;
 });
 
 let deal;
@@ -117,8 +120,8 @@ test("payment terms are read in the common forms", async () => {
 });
 
 test("the console sets orders, sends messages and reads the roster", async () => {
-  await consoleUser(() => db.query("select public.console_set_orders('nudge', 'Ignore newsletters.')"));
-  await consoleUser(() => db.query("select public.console_send_message('nudge', 'Check Colas this week.')"));
+  await consoleUser(() => db.query("select public.console_set_orders('nudge', 'Ignore newsletters.', $1)", [KEY]));
+  await consoleUser(() => db.query("select public.console_send_message('nudge', 'Check Colas this week.', $1)", [KEY]));
   const b = await consoleUser(() => call("select public.console_get_barracks() as r"));
   const nudge = b.agents.find((a) => a.id === "nudge");
   assert.equal(nudge.pending_messages, 1);
@@ -129,10 +132,10 @@ test("the console sets orders, sends messages and reads the roster", async () =>
 test("an undo restores the earlier status and is logged", async () => {
   await agent(() => db.query("select public.agent_advance_status('quote-followup', $1, 'quoted', 'x')", [deal.id]));
   const log = await one("select id from public.activity_log where action = 'status_change'");
-  const r = await consoleUser(() => call("select public.console_revert_activity($1) as r", [log.id]));
+  const r = await consoleUser(() => call("select public.console_revert_activity($1, $2) as r", [log.id, KEY]));
   assert.equal(r.status, "reverted");
   assert.equal((await one("select status from public.deals where id = $1", [deal.id])).status, "sourced");
-  const again = await consoleUser(() => call("select public.console_revert_activity($1) as r", [log.id]));
+  const again = await consoleUser(() => call("select public.console_revert_activity($1, $2) as r", [log.id, KEY]));
   assert.equal(again.status, "not_reversible");
 });
 
