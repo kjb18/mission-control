@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { EmptyState, PageHeader, StatCard } from "../components/ui";
+import { BARRACKS_URL } from "../lib/barracks";
 import AgentCard from "../components/agents/AgentCard";
 import AgentDrawer from "../components/agents/AgentDrawer";
 import ApprovalQueue from "../components/agents/ApprovalQueue";
@@ -50,6 +51,18 @@ export default function Agents() {
     <>
       <div className="space-y-4">
         <PageHeader title="Agents" subtitle="What is running, what failed and what needs you." />
+        <a
+          href={BARRACKS_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center justify-between gap-3 rounded-xl border border-line bg-base-900 px-4 py-3 text-[13px] text-white hover:border-line-strong"
+        >
+          <span>
+            <span className="font-medium">Open the Barracks</span>
+            <span className="text-ink-secondary"> · talk to the Chief of Staff and every agent, give orders, approve proposals</span>
+          </span>
+          <span aria-hidden="true">↗</span>
+        </a>
         {error && (
           <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-[13px] text-red-700">
             Couldn&apos;t refresh agents: {error.message}. Anything shown below may be out of date.

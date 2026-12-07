@@ -162,5 +162,24 @@ export function buildServer(context) {
     "agent_report_chaser",
     ({ agent_id, rfq_number }) => ({ p_agent_id: agent_id, p_rfq_number: rfq_number }));
 
+  // Read-only views, each gated per agent (read_pipeline or read_team).
+  action("list_stale",
+    "Deals, tasks and projects with no movement for the given number of days, plus overdue payments. Read only.",
+    z.object({ agent_id: AGENT_ID, days: z.number().int().min(1).max(365).describe("Idle threshold in days, for example 30") }),
+    "agent_list_stale",
+    ({ agent_id, days }) => ({ p_agent_id: agent_id, p_days: days }));
+
+  action("find_deals",
+    "Find deals by RFQ reference or client name, to match an email to a deal. Read only.",
+    z.object({ agent_id: AGENT_ID, query: z.string().min(3).max(200) }),
+    "agent_find_deals",
+    ({ agent_id, query }) => ({ p_agent_id: agent_id, p_query: query }));
+
+  action("get_team_report",
+    "Every other agent's runs in the last 24 hours, proposals waiting and urgent pipeline moves. Read only.",
+    z.object({ agent_id: AGENT_ID }),
+    "agent_get_team_report",
+    ({ agent_id }) => ({ p_agent_id: agent_id }));
+
   return server;
 }
