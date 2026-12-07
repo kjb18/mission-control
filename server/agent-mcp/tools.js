@@ -221,6 +221,12 @@ export function buildServer(context) {
     "agent_month_summary",
     ({ agent_id, month }) => ({ p_agent_id: agent_id, p_month: `${month}-01` }));
 
+  action("mark_decision_done",
+    "After acting on one of Khalil's decisions from get_agent_config (decisions), mark it done so it is not handled twice.",
+    z.object({ agent_id: AGENT_ID, approval_id: z.uuid(), note: z.string().max(300).optional().describe("What you did") }),
+    "agent_mark_decision_done",
+    ({ agent_id, approval_id, note }) => ({ p_agent_id: agent_id, p_approval_id: approval_id, p_note: note ?? null }));
+
   action("get_team_report",
     "Every other agent's runs in the last 24 hours, proposals waiting and urgent pipeline moves. Read only.",
     z.object({ agent_id: AGENT_ID }),
