@@ -1,129 +1,51 @@
-// Homepage "Chief of Staff": what to do first, from the same snapshot as
-// Business Pulse. Items can be dragged onto the weekly plan, or scheduled with
-// the button (iPhone). Nothing is added to the calendar without that action.
-import { useState } from "react";
+// Homepage "Chief of Staff": one row with the greeting, what to do first, four
+// counts and the way into the Barracks. Styles are in pages/Home.css.
 import { Link } from "react-router-dom";
-import { buildBriefing } from "../lib/chiefOfStaff";
-import { createCalendarEvent } from "../lib/calendarEvents";
-import { manilaToday } from "../lib/dateUtils";
+import { BARRACKS_URL } from "../lib/barracks";
+import { briefLine, buildBriefing } from "../lib/chiefOfStaff";
 
-const DEFAULT_TIME = "15:00";
-const EVENT_MINUTES = 30;
-const REMINDER_MINUTES = 30;
+// The Chief of Staff's emblem and the gold on navy are the Barracks' own.
+const STAR = "M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.6 6.7 19.4l1.2-6L3.4 9.3l6-.7z";
 
-function Fact({ label, to, children }) {
-  return (
-    <div className="cos-fact">
-      {to ? <Link to={to} className="cos-fact-l">{label}</Link> : <span className="cos-fact-l">{label}</span>}
-      <span className="cos-fact-v">{children}</span>
-    </div>
+function Chip({ label, count, to, onClick }) {
+  const body = (
+    <>
+      {label} <b className={count > 0 ? "cos-chip-n hot" : "cos-chip-n"}>{count ?? "–"}</b>
+    </>
+  );
+  return to ? (
+    <Link to={to} className="cos-chip">{body}</Link>
+  ) : (
+    <button type="button" className="cos-chip" onClick={onClick}>{body}</button>
   );
 }
 
-const rfqText = (r) =>
-  [
-    `${r.open} unanswered`,
-    r.waiting === null ? "triage unavailable" : `${r.waiting} to triage`,
-    `${r.closingSoon} closing in 3 days`,
-    r.pastClosing ? `${r.pastClosing} past closing` : null,
-  ].filter(Boolean).join(" · ");
-
-function moneyText(pulse, formatMoney) {
-  const pos = pulse.posUndelivered === null ? "POs unavailable" : `${pulse.posUndelivered} POs undelivered`;
-  const pending = pulse.pendingPayment === null ? "payments unavailable" : `${formatMoney(pulse.pendingPayment)} pending`;
-  return `${pos} · ${pending}`;
-}
-
-function ScheduleForm({ title, onClose }) {
-  const [date, setDate] = useState(manilaToday);
-  const [time, setTime] = useState(DEFAULT_TIME);
-  const [state, setState] = useState({ busy: false, message: null, done: false });
-
-  async function submit(e) {
-    e.preventDefault();
-    setState({ busy: true, message: null, done: false });
-    const result = await createCalendarEvent({
-      title, date, time, durationMinutes: EVENT_MINUTES, reminderMinutes: REMINDER_MINUTES,
-      description: "Added from Mission Control, Chief of Staff.",
-    });
-    setState(result.ok
-      ? { busy: false, message: "Added to Google Calendar.", done: true }
-      : { busy: false, message: `Not added: ${result.error}`, done: false });
-  }
-
+/**
+ * snapshot: from readSnapshot(). counts: from readStripCounts().
+ * mits: [{ label, done }] from the homepage.
+ */
+export default function ChiefOfStaffPanel({ greeting, snapshot, counts, mits, onShowHitlist }) {
+  const brief = briefLine(snapshot && buildBriefing({ ...snapshot, mits }));
   return (
-    <form className="cos-form" onSubmit={submit}>
-      <input type="date" aria-label="Date" required value={date} onChange={(e) => setDate(e.target.value)} />
-      <input type="time" aria-label="Time, Manila" required value={time} onChange={(e) => setTime(e.target.value)} />
-      {!state.done && (
-        <button type="submit" className="cos-btn primary" disabled={state.busy}>
-          {state.busy ? "Adding…" : "Add"}
-        </button>
-      )}
-      <button type="button" className="cos-btn" onClick={onClose}>{state.done ? "Close" : "Cancel"}</button>
-      {state.message && <p className={state.done ? "cos-ok" : "cos-warn"} role="status">{state.message}</p>}
-    </form>
-  );
-}
-
-/** snapshot: from readSnapshot(). mits: [{ label, done }] from the homepage. */
-export default function ChiefOfStaffPanel({ snapshot, mits, formatMoney }) {
-  const [scheduling, setScheduling] = useState(null);
-
-  if (!snapshot) return <div className="cos"><p className="cos-empty">Loading…</p></div>;
-  const brief = buildBriefing({ ...snapshot, mits });
-
-  return (
-    <div className="cos">
-      <p className="cos-h">Do first</p>
-      {brief.priorities.length > 0 ? (
-        <ol className="cos-list">
-          {brief.priorities.map((p, i) => (
-            <li
-              key={p.key}
-              className="cos-li"
-              draggable
-              onDragStart={(e) => {
-                e.dataTransfer.setData("text/plain", p.title);
-                e.dataTransfer.setData("source", "cos");
-              }}
-            >
-              <div className="cos-row">
-                <span className="cos-n">{i + 1}</span>
-                <div className="cos-main">
-                  {p.to ? <Link to={p.to} className="cos-t">{p.title}</Link> : <span className="cos-t">{p.title}</span>}
-                  <span className={`cos-d${p.urgent ? " hot" : ""}`}>{p.detail}</span>
-                </div>
-                <button
-                  type="button"
-                  className="cos-btn"
-                  aria-expanded={scheduling === p.key}
-                  aria-label={`Schedule ${p.title}`}
-                  onClick={() => setScheduling(scheduling === p.key ? null : p.key)}
-                >
-                  Schedule
-                </button>
-              </div>
-              {scheduling === p.key && <ScheduleForm title={p.title} onClose={() => setScheduling(null)} />}
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p className="cos-empty">{brief.complete ? "Nothing urgent in Mission Control." : "Nothing to show yet."}</p>
-      )}
-      {brief.priorities.length > 0 && <p className="cos-hint">Drag onto a day, or press Schedule.</p>}
-      {!brief.complete && <p className="cos-warn" role="alert">Some information could not be read, so this may be incomplete.</p>}
-
-      <div className="cos-facts">
-        <Fact label="RFQs" to="/pipeline">{brief.rfqs ? rfqText(brief.rfqs) : "Unavailable"}</Fact>
-        <Fact label="Orders" to="/ledger">{moneyText(snapshot.pulse, formatMoney)}</Fact>
-        <Fact label="Tasks" to="/planning">
-          {brief.tasks
-            ? `${brief.tasks.dueToday} due today · ${brief.tasks.overdue} overdue · ${brief.tasks.mitsLeft} MITs open`
-            : "Unavailable"}
-        </Fact>
-        <Fact label="Emails">Not connected yet</Fact>
+    <section className="cos-strip" aria-label="Chief of Staff">
+      <span className="cos-emblem">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={STAR} /></svg>
+      </span>
+      <div className="cos-text">
+        <p className="cos-greet">{greeting}</p>
+        <p className="cos-brief" title={brief}>{brief}</p>
       </div>
-    </div>
+      <span className="cos-space" />
+      <div className="cos-chips">
+        <Chip label="Awaiting approval" count={counts?.approvals} to="/agents" />
+        <Chip label="Pipeline moves today" count={counts?.moves} to="/pipeline" />
+        <Chip label="RFQs to triage" count={snapshot?.triagePending} to="/triage" />
+        <Chip label="Needs you today" count={snapshot?.tasks?.length} onClick={onShowHitlist} />
+      </div>
+      <a className="cos-open" href={BARRACKS_URL} target="_blank" rel="noreferrer" aria-label="Open Barracks" title="Open Barracks">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5" /></svg>
+        <span>Open Barracks</span>
+      </a>
+    </section>
   );
 }

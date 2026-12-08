@@ -83,3 +83,45 @@ export function buildBriefing({ today, rfqs, tasks, mits, triagePending }) {
     complete: rfqs !== null && tasks !== null && triagePending !== null,
   };
 }
+
+// ---- The one-row homepage strip ----------------------------------------------
+
+const UNREAD = "Some information could not be read.";
+// activity_log rows that are a pipeline move; notes and agent tasks are not.
+const PIPELINE_ENTITIES = ["deal", "rfq", "purchase_order", "delivery", "pipeline"];
+const MOVE_ACTIONS = ["created", "status_change"];
+
+/** The strip's single line under the greeting; its title attribute shows it whole. */
+export function briefLine(brief) {
+  if (!brief) return "";
+  if (!brief.priorities.length) return brief.complete ? "Nothing urgent in Mission Control." : UNREAD;
+  const first = `Do first: ${brief.priorities.map((p) => `${p.title} (${p.detail})`).join(" · ")}`;
+  return brief.complete ? first : `${first} · ${UNREAD}`;
+}
+
+async function countOf(query) {
+  try {
+    const { count, error } = await query();
+    return error ? null : count ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The two strip counts the homepage snapshot does not already hold, from the
+ * tables the Barracks reads. null means unreadable. today is yyyy-mm-dd, Manila.
+ */
+export async function readStripCounts(client, today) {
+  const head = { count: "exact", head: true };
+  const [approvals, moves] = await Promise.all([
+    countOf(() => client.from("agent_approvals").select("id", head).eq("status", "pending")),
+    countOf(() =>
+      client.from("activity_log").select("id", head)
+        .in("entity_type", PIPELINE_ENTITIES)
+        .in("action", MOVE_ACTIONS)
+        .gte("created_at", new Date(`${today}T00:00:00+08:00`).toISOString())
+    ),
+  ]);
+  return { approvals, moves };
+}
