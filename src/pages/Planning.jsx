@@ -5,6 +5,7 @@ import { supabase } from "../lib/supabaseClient";
 import { useHierarchy } from "../lib/hierarchy";
 import TaskPanel from "../components/TaskPanel";
 import { pushDueEventIfChanged } from "../lib/calendarEvents";
+import { pushWorkItems } from "../lib/clickupSync";
 import { STAGE_COLORS, stageOfProject, projectPnl, marginTone, daysUntil, healthOf } from "../lib/projects";
 
 // Planning: areas → projects → missions → tasks (work_items), migration 0017.
@@ -66,6 +67,11 @@ export default function Planning() {
   }, []);
   useEffect(() => {
     loadTasks();
+  }, [loadTasks]);
+  // Completions made in ClickUp show on returning to the tab.
+  useEffect(() => {
+    window.addEventListener("focus", loadTasks);
+    return () => window.removeEventListener("focus", loadTasks);
   }, [loadTasks]);
   useEffect(() => {
     supabase
@@ -135,11 +141,12 @@ export default function Planning() {
         : lvl === "mission"
           ? { name, project_id: parents.project_id ?? null, area_id: parents.area_id ?? null }
           : { title: name, mission_id: parents.mission_id ?? null, project_id: parents.project_id ?? null, area_id: parents.area_id ?? null };
-    const { error: e } = await supabase.from(TABLE[lvl]).insert(row);
+    const { data, error: e } = await supabase.from(TABLE[lvl]).insert(row).select("id").single();
     if (e) {
       setError(`Couldn't add ${lvl}: ${e.message}`);
       return false;
     }
+    if (lvl === "task") pushWorkItems([data.id]).then(loadTasks);
     await reloadAll();
     return true;
   };
@@ -179,6 +186,7 @@ export default function Planning() {
     if (setLocal) setLocal((list) => list.map((x) => (x.id === itemId ? { ...x, status } : x)));
     const { error: e } = await supabase.from(table).update({ status }).eq("id", itemId);
     if (e) setError(`Couldn't move it: ${e.message}`);
+    else if (level === "task") pushWorkItems([itemId]);
     await reloadAll();
   };
 
@@ -240,6 +248,7 @@ export default function Planning() {
           : { title, ...ids, priority: fields.priority, notes: fields.notes || null, due_time: fields.due_time || null, ...common };
     const { error: e } = await supabase.from(TABLE[t.level]).update(row).eq("id", t.id);
     if (e) setError(`Couldn't save: ${e.message}`);
+    else if (t.level === "task") pushWorkItems([t.id]).then(loadTasks);
     // A due date + time also goes on the calendar (30-minute popup alert).
     const pushed = await pushDueEventIfChanged({ title, fields, before: { title: t.title, fields: t.fields } });
     if (pushed && !pushed.ok) setError(`Saved, but the calendar alert wasn't created: ${pushed.error}`);
@@ -249,7 +258,9 @@ export default function Planning() {
 
   const deleteFromPanel = async () => {
     const t = panelTask;
-    const { error: e } = await supabase.from(TABLE[t.level]).delete().eq("id", t.id);
+    // Tasks are kept: deleting marks them dropped (ClickUp is left alone).
+    const table = supabase.from(TABLE[t.level]);
+    const { error: e } = await (t.level === "task" ? table.update({ status: "dropped" }) : table.delete()).eq("id", t.id);
     if (e) {
       // Foreign keys: a project with missions, or a mission with tasks.
       setError(

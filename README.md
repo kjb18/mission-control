@@ -304,6 +304,22 @@ supabase secrets set GOOGLE_API_KEY=AIza...
 supabase secrets set GOOGLE_CLIENT_SECRET=GOCSPX-...
 ```
 
+### ClickUp task sync
+
+MITs, Hitlist tasks and Planning tasks sync both ways with one ClickUp list
+(Settings → ClickUp sync). Projects, missions, companies and deals do not.
+
+- **Migration** `0041_clickup_sync.sql`. Run it on its own in the SQL Editor
+  after creating the Vault secrets `project_url` and `CRON_SECRET`.
+- **Functions** `clickup-sync` and `clickup-webhook` (`supabase/config.toml`
+  turns platform JWT checks off for both; each checks its own caller).
+- **Secrets** `CLICKUP_API_KEY`, `CRON_SECRET` (same value as in Vault),
+  optionally `APP_URL`. `CLICKUP_WEBHOOK_SECRET` is written to Vault by the
+  Register webhook button.
+- **Schedule** `clickup-sync` runs push then pull every 5 minutes.
+- Tasks that existed before the migration are `local_only` until edited or sent
+  with "Push existing open tasks".
+
 ### Cloudflare Pages Function environment variables
 
 `functions/api/intake.js` receives the iOS Shortcut webhook. Set these in

@@ -8,6 +8,7 @@ import {
 } from "../lib/googleAuth";
 import { fetchCalendarConnection, connectWithCode, disconnectCalendar } from "../lib/googleCalendarToken";
 import Toast, { useToast } from "../components/Toast";
+import ClickUpSyncCard from "../components/ClickUpSyncCard";
 import { fetchFxRate, updateFxRate, DEFAULT_FX_RATE } from "../lib/settings";
 import { fetchBlacklistedSuppliers, addSupplierToBlacklist, removeSupplierFromBlacklist } from "../lib/sourcing";
 import { PageHeader, Card, CardHeader, Badge, Button } from "../components/ui";
@@ -205,6 +206,8 @@ export default function Settings() {
           )}
         </div>
       </Card>
+
+      <ClickUpSyncCard />
 
       <Card noPadding>
         <CardHeader title="Supplier Blacklist" />

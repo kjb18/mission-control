@@ -1,0 +1,10 @@
+project_id = "vshayupzatxuawikcsio"
+
+# Called by pg_cron with x-cron-secret as well as by the signed-in owner; the
+# function checks both itself.
+[functions.clickup-sync]
+verify_jwt = false
+
+# Called by ClickUp; protected by the X-Signature HMAC.
+[functions.clickup-webhook]
+verify_jwt = false
