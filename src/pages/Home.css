@@ -90,46 +90,38 @@ body { font-family: var(--font); background: var(--bg); color: var(--t1); font-s
 .ch-a { font-size: 11px; color: var(--blue); cursor: pointer; font-weight: 500; }
 .ch-a.pur { color: var(--purple); }
 
+/* ── CHIEF OF STAFF STRIP ── one row, never stacked; Ultra Power navy and gold */
+.cos-strip { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 12px; height: 56px; flex-shrink: 0; margin: 12px 20px 0; padding: 0 16px; background: var(--white); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-sm); }
+.cos-emblem { flex: none; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: #0b2545; box-shadow: inset 0 0 0 2px #c9a227; }
+.cos-emblem svg { width: 18px; height: 18px; fill: none; stroke: #c9a227; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.cos-text { flex: 0 1 auto; min-width: 0; }
+.cos-greet, .cos-brief { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cos-greet { font-size: 13px; font-weight: 700; line-height: 1.3; color: #0b2545; }
+.cos-brief { font-size: 11px; line-height: 1.4; color: var(--t3); }
+.cos-space { flex: 1 1 0; }
+.cos-chips { flex: none; display: flex; flex-wrap: nowrap; gap: 6px; min-width: 0; }
+.cos-chip { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 20px; background: var(--white); font-family: var(--font); font-size: 11px; font-weight: 500; color: var(--t2); text-decoration: none; white-space: nowrap; cursor: pointer; }
+.cos-chip:hover { border-color: #1483be; color: #1483be; }
+.cos-chip-n { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--t3); }
+.cos-chip-n.hot { color: #d6062f; }
+.cos-open { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid #0b2545; border-radius: 8px; font-size: 11px; font-weight: 600; color: #0b2545; text-decoration: none; white-space: nowrap; }
+.cos-open:hover { background: #0b2545; color: #fff; }
+.cos-open svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.cos-chip:focus-visible, .cos-open:focus-visible { outline: 2px solid #1483be; outline-offset: 1px; }
+/* Not enough room for everything: the chips scroll sideways instead of wrapping. */
+@media (max-width: 1240px) {
+  .cos-text { flex: 0 0 180px; }
+  .cos-chips { flex: 0 1 auto; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .cos-chips::-webkit-scrollbar { display: none; }
+  .cos-chip { scroll-snap-align: start; }
+}
+
 /* ── ZONE 1: BUSINESS PULSE ── */
-.home-split { flex: 1; min-height: 0; display: grid; grid-template-columns: 330px minmax(0,1fr); }
-.cos-rail { display: flex; flex-direction: column; min-width: 0; overflow-y: auto; padding: 12px 0 16px 16px; }
-.home-col { min-width: 0; overflow-y: auto; container-type: inline-size; }
+.home-col { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; container-type: inline-size; }
 .home-col .page { flex: none; overflow: visible; }
 .pulse-top { padding: 10px 20px 0; }
 .pulse { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; }
 @container (max-width: 560px) { .pulse { grid-template-columns: repeat(2, minmax(0,1fr)); } }
-.cos { flex: 1 0 auto; background: var(--white); border: 1px solid var(--border); border-top: 2px solid var(--purple-light); border-radius: 10px; box-shadow: var(--shadow-sm); padding: 10px 12px; min-width: 0; }
-.cos-h { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--purple); margin-bottom: 4px; }
-.cos-list { list-style: none; }
-.cos-li { cursor: grab; border-bottom: 1px solid var(--border-l); padding: 6px 0; }
-.cos-row { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
-.cos-n { width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; background: var(--purple-bg); color: var(--purple); font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.cos-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.cos-t { font-size: 12px; font-weight: 500; line-height: 1.35; color: var(--t1); text-decoration: none; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-a.cos-t:hover { color: var(--blue); }
-.cos-d { font-size: 10px; color: var(--t3); }
-.cos-d.hot { color: var(--red); font-weight: 600; }
-.cos-btn { flex-shrink: 0; font-family: var(--font); font-size: 10px; font-weight: 600; color: var(--t2); background: var(--white); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; cursor: pointer; }
-.cos-btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
-.cos-btn:disabled { opacity: .6; cursor: default; }
-.cos-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 2px 24px; cursor: auto; }
-.cos-form input { font-family: var(--font); font-size: 12px; border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; min-width: 0; }
-.cos-form p { flex-basis: 100%; }
-.cos-ok { font-size: 10px; color: var(--green-dk); }
-.cos-hint { font-size: 10px; color: var(--t4); margin-top: 4px; }
-.cos-empty { font-size: 12px; color: var(--t3); padding: 4px 0; }
-.cos-warn { font-size: 10px; color: var(--red-dk); margin-top: 4px; }
-.cos-facts { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border-l); }
-.cos-fact { display: flex; gap: 8px; font-size: 10px; line-height: 1.7; }
-.cos-fact-l { width: 42px; flex-shrink: 0; font-weight: 700; color: var(--t2); text-decoration: none; }
-a.cos-fact-l { color: var(--blue); }
-.cos-fact-v { min-width: 0; color: var(--t3); }
-/* Too narrow for two columns (iPad portrait, iPhone): Chief of Staff, then the rest. */
-@media (max-width: 1100px) {
-  .home-split { display: block; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-  .cos-rail { overflow: visible; padding: 12px 20px 0; }
-  .home-col { overflow: visible; }
-}
 .stat { display: flex; flex-direction: column; justify-content: center; background: var(--white); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-sm); padding: 8px 10px 7px; cursor: pointer; position: relative; overflow: hidden; transition: box-shadow .15s, transform .1s; }
 .stat:hover { box-shadow: var(--shadow-md); transform: translateY(-1px); }
 .stat::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; border-radius: 10px 10px 0 0; }
@@ -361,11 +353,6 @@ a.cos-fact-l { color: var(--blue); }
 .hub2-fill { height: 3px; background: linear-gradient(90deg, var(--blue), var(--purple-light)); border-radius: 2px; }
 .hub2-streak { font-size: 11px; color: #f97316; font-weight: 600; white-space: nowrap; }
 
-/* ── Triage button under the greeting ── */
-.tb-triage { display: inline-flex; align-items: center; gap: 4px; margin-top: 1px; font-family: var(--font); font-size: 10px; font-weight: 600; color: var(--amber-dk); background: var(--amber-bg); border: none; border-radius: 20px; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
-.tb-triage:hover { background: #fde68a; }
-.tb-triage svg { width: 10px; height: 10px; stroke: var(--amber-dk); fill: none; }
-
 /* ── Crosshairs: today's featured target ── */
 .xh-feat { padding: 10px 14px; border-bottom: 1px solid var(--border-l); background: linear-gradient(135deg, rgba(124,58,237,.04), transparent); }
 .xh-feat-label { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--purple); margin-bottom: 3px; }
@@ -489,11 +476,7 @@ a.cos-fact-l { color: var(--blue); }
 
   .page { display: flex; flex-direction: column; flex-wrap: nowrap; padding: 12px 12px calc(68px + env(safe-area-inset-bottom, 0px)); }
 
-  .cos-rail { padding: 12px 12px 0; }
   .pulse-top { padding: 10px 12px 0; }
-  .cos-btn { min-height: 40px; padding: 5px 10px; }
-  .cos-form input { min-height: 40px; font-size: 16px; }
-  .cos-fact { line-height: 2; }
   .focus-split { grid-template-columns: minmax(0, 1fr); }
   .focus-split-l { border-right: none; border-bottom: 1px solid #e4e9f5; }
 
@@ -512,6 +495,15 @@ a.cos-fact-l { color: var(--blue); }
   .new-task-bar .nt-hint { display: none; }
 
   .alert-banner, .gcal-banner { padding: 8px 12px; }
+
+  .cos-strip { margin: 8px 12px 0; padding: 0 10px; gap: 8px; }
+  .cos-text { flex-basis: 112px; }
+  .cos-space { display: none; }
+  .cos-chips { flex: 1 1 0; }
+  .cos-chip { height: 32px; }
+  .cos-open { width: 36px; height: 36px; padding: 0; }
+  .cos-open span { display: none; }
+  .cos-open svg { width: 16px; height: 16px; }
   .pd-drawer { width: 100vw; }
 }
 

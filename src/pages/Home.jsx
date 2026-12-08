@@ -14,9 +14,9 @@ import TaskPanel from "../components/TaskPanel";
 import { pushDueEventIfChanged } from "../lib/calendarEvents";
 import { pickFields } from "../lib/taskFields";
 import { useHierarchy } from "../lib/hierarchy";
-import AgentStatusPanel from "../components/agents/AgentStatusPanel";
 import ChiefOfStaffPanel from "../components/ChiefOfStaffPanel";
 import { readSnapshot } from "../lib/missionSnapshot";
+import { readStripCounts } from "../lib/chiefOfStaff";
 import { manilaToday } from "../lib/dateUtils";
 import { mergeHitlist } from "../lib/hitlistMerge";
 import { pushMits, pushWorkItems } from "../lib/clickupSync";
@@ -868,7 +868,6 @@ export default function Home() {
   const [learnModule, setLearnModule] = useState(null);
   const [seoOkr, setSeoOkr] = useState(null);
   const [syncing, setSyncing] = useState(false);
-  const [triagePending, setTriagePending] = useState(0);
   const schema = useRef({ mitColumns: false, mitDone: false, mitMeta: false });
   const savedMitCount = useRef(0);
   // MIT saves run one at a time, as do the ClickUp pushes that follow them.
@@ -876,13 +875,6 @@ export default function Home() {
   const mitPushes = useRef(Promise.resolve());
   const mitLinks = useRef({}); // clickup_key -> { clickup_task_id, clickup_url }
   const logVersion = useRef(0); // bumped by local edits, so an older read is ignored
-
-  // Pending triage items, for the pill under the greeting.
-  useEffect(() => {
-    countPendingTriage()
-      .then(setTriagePending)
-      .catch((e) => console.warn("[Home] triage count unavailable:", e.message));
-  }, []);
 
   const [showRitual, setShowRitual] = useState(() => !ritualDismissed());
 
@@ -894,6 +886,12 @@ export default function Home() {
     const next = await readSnapshot(supabase, { today: manilaToday(), countTriage: countPendingTriage });
     // A slower, older read must not overwrite a newer one.
     if (request === snapshotRequest.current) setSnapshot(next);
+  }, []);
+
+  // Chief of Staff strip: the counts the snapshot does not already hold.
+  const [stripCounts, setStripCounts] = useState(null);
+  const loadStripCounts = useCallback(async () => {
+    setStripCounts(await readStripCounts(supabase, manilaToday()));
   }, []);
 
   // ---- Auto-rejected quotation alerts (rfq_alerts, raised by the Pipeline page).
@@ -1112,10 +1110,11 @@ export default function Home() {
     const id = setInterval(() => {
       loadHitlist();
       loadPulse();
+      loadStripCounts();
       loadDailyLog();
     }, 5 * 60 * 1000);
     return () => clearInterval(id);
-  }, [loadHitlist, loadPulse, loadDailyLog]);
+  }, [loadHitlist, loadPulse, loadStripCounts, loadDailyLog]);
 
   // Coming back to the tab (say, from ClickUp) shows what changed meanwhile.
   const focusedAt = useRef(0);
@@ -1125,6 +1124,7 @@ export default function Home() {
       focusedAt.current = Date.now();
       loadHitlist();
       loadPulse();
+      loadStripCounts();
       loadDailyLog();
     };
     window.addEventListener("focus", onFocus);
@@ -1133,7 +1133,7 @@ export default function Home() {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [loadHitlist, loadPulse, loadDailyLog]);
+  }, [loadHitlist, loadPulse, loadStripCounts, loadDailyLog]);
 
   // Areas → projects → missions for the task panel (live tables, migration 0017).
   const { panel: hierarchy, reload: reloadHierarchy, areas, projects, missions } = useHierarchy();
@@ -1153,9 +1153,9 @@ export default function Home() {
 
   const loadAll = useCallback(async () => {
     setSyncing(true);
-    await Promise.allSettled([loadPulse(), loadWeek(), loadDailyLog(), loadGrowth(), loadHitlist(), reloadHierarchy(), loadModule()]);
+    await Promise.allSettled([loadPulse(), loadStripCounts(), loadWeek(), loadDailyLog(), loadGrowth(), loadHitlist(), reloadHierarchy(), loadModule()]);
     setSyncing(false);
-  }, [loadPulse, loadWeek, loadDailyLog, loadGrowth, loadHitlist, reloadHierarchy, loadModule]);
+  }, [loadPulse, loadStripCounts, loadWeek, loadDailyLog, loadGrowth, loadHitlist, reloadHierarchy, loadModule]);
 
   useEffect(() => {
     loadAll();
@@ -2827,13 +2827,7 @@ export default function Home() {
         <div className="main">
           <div className="topbar">
             <div className="tb-greeting">
-              <div className="tb-title">{greetingWord()}, {firstName}.</div>
-              {triagePending > 0 && (
-                <button type="button" className="tb-triage" onClick={() => navigate("/triage")}>
-                  <svg viewBox="0 0 24 24">{ICONS.funnel}</svg>
-                  {triagePending} RFQ{triagePending === 1 ? "" : "s"} to triage
-                </button>
-              )}
+              <div className="tb-title">Mission Control</div>
             </div>
             <div className="tb-r">
               <div className="pill">✦ On Full Send</div>
@@ -2876,17 +2870,17 @@ export default function Home() {
             </div>
           )}
 
-          <div className="home-split">
-            <aside className="cos-rail" aria-label="Chief of Staff">
-              <div className="zlbl zlbl-fixed pur">Chief of Staff</div>
-              <ChiefOfStaffPanel
-                snapshot={snapshot}
-                mits={mits.map((label, i) => ({ label, done: Boolean(mitState[i]?.done) }))}
-                formatMoney={formatPeso}
-              />
-            </aside>
-            <div className="home-col">
-              <AgentStatusPanel />
+          <ChiefOfStaffPanel
+            greeting={`${greetingWord()}, ${firstName}.`}
+            snapshot={snapshot}
+            counts={stripCounts}
+            mits={mits.map((label, i) => ({ label, done: Boolean(mitState[i]?.done) }))}
+            onShowHitlist={() =>
+              document.querySelector('[data-panel-id="hitlist"]')?.scrollIntoView({ behavior: "smooth", block: "center" })
+            }
+          />
+
+          <div className="home-col">
               <section className="pulse-top" aria-label="Business pulse">
                 <div className="zlbl zlbl-fixed">Business pulse</div>
                 <div className="pulse">
@@ -2929,7 +2923,6 @@ export default function Home() {
                   </Fragment>
                 ))}
               </div>
-            </div>
           </div>
         </div>
       </div>

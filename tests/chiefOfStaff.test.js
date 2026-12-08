@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildBriefing } from "../src/lib/chiefOfStaff.js";
+import { briefLine, buildBriefing, readStripCounts } from "../src/lib/chiefOfStaff.js";
 
 const TODAY = "2026-12-01";
 const rfq = (rfq_number, closing_date, extra = {}) => ({ id: rfq_number, rfq_number, title: rfq_number, closing_date, deal_id: null, ...extra });
@@ -75,4 +75,57 @@ test("a failed triage count does not hide the RFQ counts", () => {
   assert.equal(b.rfqs.open, 1);
   assert.equal(b.rfqs.waiting, null);
   assert.equal(b.complete, false);
+});
+
+// ---- The one-row homepage strip ------------------------------------------------
+test("the brief line lists what to do first, in order", () => {
+  const brief = {
+    complete: true,
+    priorities: [{ title: "Quote RFQ-1", detail: "Closes today" }, { title: "Call PGPC", detail: "Most important task" }],
+  };
+  assert.equal(briefLine(brief), "Do first: Quote RFQ-1 (Closes today) · Call PGPC (Most important task)");
+});
+
+test("an incomplete read is never presented as all clear", () => {
+  assert.equal(briefLine({ complete: true, priorities: [] }), "Nothing urgent in Mission Control.");
+  assert.equal(briefLine({ complete: false, priorities: [] }), "Some information could not be read.");
+  assert.match(briefLine({ complete: false, priorities: [{ title: "A", detail: "B" }] }), /^Do first: A \(B\) · Some information could not be read\.$/);
+  assert.equal(briefLine(null), "");
+});
+
+/** Records each filter, so the test can see what was counted. */
+function countingClient(results) {
+  const calls = [];
+  return {
+    calls,
+    from(table) {
+      const call = { table, filters: [] };
+      calls.push(call);
+      const query = new Proxy({}, {
+        get: (_, name) => name === "then"
+          ? (ok, bad) => Promise.resolve(results[table]).then(ok, bad)
+          : (...args) => (call.filters.push([name, ...args]), query),
+      });
+      return query;
+    },
+  };
+}
+
+test("strip counts: pending approvals and today's pipeline moves from Manila midnight", async () => {
+  const client = countingClient({ agent_approvals: { count: 2, error: null }, activity_log: { count: 5, error: null } });
+  assert.deepEqual(await readStripCounts(client, "2026-12-08"), { approvals: 2, moves: 5 });
+  const [approvals, moves] = client.calls;
+  assert.deepEqual(approvals.filters, [["select", "id", { count: "exact", head: true }], ["eq", "status", "pending"]]);
+  assert.deepEqual(moves.filters.slice(1), [
+    ["in", "entity_type", ["deal", "rfq", "purchase_order", "delivery", "pipeline"]],
+    ["in", "action", ["created", "status_change"]],
+    ["gte", "created_at", "2026-12-07T16:00:00.000Z"],
+  ]);
+});
+
+test("a table that cannot be read gives null for that count only", async () => {
+  const client = countingClient({ agent_approvals: { count: null, error: { message: "" } }, activity_log: { count: 0, error: null } });
+  assert.deepEqual(await readStripCounts(client, "2026-12-08"), { approvals: null, moves: 0 });
+  const broken = { from: () => { throw new Error("offline"); } };
+  assert.deepEqual(await readStripCounts(broken, "2026-12-08"), { approvals: null, moves: null });
 });
