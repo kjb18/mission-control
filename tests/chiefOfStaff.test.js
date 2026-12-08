@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { briefLine, buildBriefing, readStripCounts } from "../src/lib/chiefOfStaff.js";
+import { buildBriefing, morningBrief, needsYou, readCommandData } from "../src/lib/chiefOfStaff.js";
 
 const TODAY = "2026-12-01";
 const rfq = (rfq_number, closing_date, extra = {}) => ({ id: rfq_number, rfq_number, title: rfq_number, closing_date, deal_id: null, ...extra });
@@ -77,20 +77,62 @@ test("a failed triage count does not hide the RFQ counts", () => {
   assert.equal(b.complete, false);
 });
 
-// ---- The one-row homepage strip ------------------------------------------------
-test("the brief line lists what to do first, in order", () => {
-  const brief = {
-    complete: true,
-    priorities: [{ title: "Quote RFQ-1", detail: "Closes today" }, { title: "Call PGPC", detail: "Most important task" }],
-  };
-  assert.equal(briefLine(brief), "Do first: Quote RFQ-1 (Closes today) · Call PGPC (Most important task)");
+// ---- The homepage Chief of Staff box --------------------------------------------
+const money = (n) => `P${n}`;
+const pulse = { posUndelivered: 2, pendingPayment: 500 };
+
+test("the morning brief is three sentences from the same figures", () => {
+  const b = build({
+    rfqs: [rfq("A", "2026-12-02"), rfq("B", "2026-11-01")],
+    tasks: [task("x", "2026-12-01"), task("y", "2026-11-20")],
+    mits: [{ label: "Call", done: false }],
+  });
+  assert.equal(morningBrief(b, pulse, money),
+    "2 RFQs unanswered, 1 closing within 3 days, 1 past closing. 2 POs undelivered and P500 pending payment. 1 task due today, 1 overdue, 1 MIT open.");
 });
 
-test("an incomplete read is never presented as all clear", () => {
-  assert.equal(briefLine({ complete: true, priorities: [] }), "Nothing urgent in Mission Control.");
-  assert.equal(briefLine({ complete: false, priorities: [] }), "Some information could not be read.");
-  assert.match(briefLine({ complete: false, priorities: [{ title: "A", detail: "B" }] }), /^Do first: A \(B\) · Some information could not be read\.$/);
-  assert.equal(briefLine(null), "");
+test("the morning brief never shows an unread figure as zero", () => {
+  const b = build({ rfqs: null, tasks: null });
+  assert.equal(morningBrief(b, { posUndelivered: null, pendingPayment: null }, money),
+    "RFQs: \u2013. POs undelivered: \u2013, pending payment: \u2013. Tasks: \u2013.");
+});
+
+const needs = (over = {}) => needsYou({ today: TODAY, approvals: 0, triage: [], rfqs: [], tasks: [], upcoming: [], ...over });
+const lines = (n) => n.rows.map((r) => `${r.tone} | ${r.text} | ${r.action} ${r.to}`);
+
+test("needs you today: three rows, most urgent first, coloured by due date", () => {
+  const n = needs({
+    approvals: 2,
+    triage: [{ id: "t1", client_name: "PGPC", rfq_number: "R-9", closing_date: "2026-12-03" }],
+    rfqs: [rfq("Q-1", "2026-12-01", { deal_id: "d1" }), rfq("Old", "2026-10-01")],
+    tasks: [task("Send DR", "2026-11-29")],
+    upcoming: [task("Renew permit", "2026-12-20")],
+  });
+  assert.deepEqual(lines(n), [
+    "red | Send DR \u00b7 2 days overdue | Review /planning",
+    "red | Quote Q-1 \u00b7 closes today | Review /deals/d1",
+    "amber | RFQ from PGPC (R-9) \u00b7 closes in 2 days | Triage /triage",
+  ]);
+});
+
+test("decisions without a date rank above work due later", () => {
+  const n = needs({
+    approvals: 1,
+    triage: [{ id: "t1", client_name: null, rfq_number: null, subject: "Bearings", closing_date: null }],
+    upcoming: [task("Renew permit", "2026-12-20")],
+  });
+  assert.deepEqual(lines(n), [
+    "blue | 1 proposal awaits your decision | Approve /agents",
+    "blue | RFQ: Bearings | Triage /triage",
+    "blue | Renew permit \u00b7 due in 19 days | Review /planning",
+  ]);
+});
+
+test("all clear only when every source was read", () => {
+  assert.deepEqual(needs(), { rows: [], complete: true });
+  assert.equal(needs({ approvals: null }).complete, false);
+  assert.equal(needs({ triage: null }).complete, false);
+  assert.equal(needs({ tasks: null }).complete, false);
 });
 
 /** Records each filter, so the test can see what was counted. */
@@ -111,21 +153,32 @@ function countingClient(results) {
   };
 }
 
-test("strip counts: pending approvals and today's pipeline moves from Manila midnight", async () => {
-  const client = countingClient({ agent_approvals: { count: 2, error: null }, activity_log: { count: 5, error: null } });
-  assert.deepEqual(await readStripCounts(client, "2026-12-08"), { approvals: 2, moves: 5 });
-  const [approvals, moves] = client.calls;
-  assert.deepEqual(approvals.filters, [["select", "id", { count: "exact", head: true }], ["eq", "status", "pending"]]);
-  assert.deepEqual(moves.filters.slice(1), [
+test("command data: counts from Manila midnight, nearest triage items and upcoming tasks", async () => {
+  const client = countingClient({
+    agent_approvals: { count: 2, error: null }, activity_log: { count: 5, error: null },
+    triage_queue: { data: [{ id: "t" }], error: null }, work_items: { data: [], error: null },
+  });
+  assert.deepEqual(await readCommandData(client, "2026-12-08"), { approvals: 2, moves: 5, triage: [{ id: "t" }], upcoming: [] });
+  const by = Object.fromEntries(client.calls.map((c) => [c.table, c.filters.slice(1)]));
+  assert.deepEqual(by.agent_approvals, [["eq", "status", "pending"]]);
+  assert.deepEqual(by.activity_log, [
     ["in", "entity_type", ["deal", "rfq", "purchase_order", "delivery", "pipeline"]],
     ["in", "action", ["created", "status_change"]],
     ["gte", "created_at", "2026-12-07T16:00:00.000Z"],
   ]);
+  assert.deepEqual(by.triage_queue, [["eq", "status", "pending"], ["order", "closing_date", { ascending: true, nullsFirst: false }], ["limit", 3]]);
+  assert.deepEqual(by.work_items, [
+    ["eq", "type", "task"], ["in", "status", ["open", "in_progress"]], ["gt", "due_date", "2026-12-08"],
+    ["order", "due_date", { ascending: true }], ["limit", 3],
+  ]);
 });
 
-test("a table that cannot be read gives null for that count only", async () => {
-  const client = countingClient({ agent_approvals: { count: null, error: { message: "" } }, activity_log: { count: 0, error: null } });
-  assert.deepEqual(await readStripCounts(client, "2026-12-08"), { approvals: null, moves: 0 });
+test("a table that cannot be read gives null for that part only", async () => {
+  const client = countingClient({
+    agent_approvals: { count: null, error: { message: "" } }, activity_log: { count: 0, error: null },
+    triage_queue: { data: null, error: { message: "missing" } }, work_items: { data: [], error: null },
+  });
+  assert.deepEqual(await readCommandData(client, "2026-12-08"), { approvals: null, moves: 0, triage: null, upcoming: [] });
   const broken = { from: () => { throw new Error("offline"); } };
-  assert.deepEqual(await readStripCounts(broken, "2026-12-08"), { approvals: null, moves: null });
+  assert.deepEqual(await readCommandData(broken, "2026-12-08"), { approvals: null, moves: null, triage: null, upcoming: null });
 });

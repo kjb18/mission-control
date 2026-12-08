@@ -84,44 +84,109 @@ export function buildBriefing({ today, rfqs, tasks, mits, triagePending }) {
   };
 }
 
-// ---- The one-row homepage strip ----------------------------------------------
+// ---- The homepage Chief of Staff box ------------------------------------------
 
-const UNREAD = "Some information could not be read.";
+const MAX_ROWS = 3;
+const NONE = "\u2013";
+// Decisions with no date, or a far one, sit after anything due within 2 days
+// and before ordinary work due later.
+const DECISION_RANK = SOON_DAYS - 0.5;
 // activity_log rows that are a pipeline move; notes and agent tasks are not.
 const PIPELINE_ENTITIES = ["deal", "rfq", "purchase_order", "delivery", "pipeline"];
 const MOVE_ACTIONS = ["created", "status_change"];
 
-/** The strip's single line under the greeting; its title attribute shows it whole. */
-export function briefLine(brief) {
-  if (!brief) return "";
-  if (!brief.priorities.length) return brief.complete ? "Nothing urgent in Mission Control." : UNREAD;
-  const first = `Do first: ${brief.priorities.map((p) => `${p.title} (${p.detail})`).join(" · ")}`;
-  return brief.complete ? first : `${first} · ${UNREAD}`;
+/** Up to three plain sentences. brief: from buildBriefing(); pulse: the snapshot's. */
+export function morningBrief(brief, pulse, formatMoney) {
+  const { rfqs, tasks } = brief;
+  const value = (v, format = String) => (v === null ? NONE : format(v));
+  const quoting = rfqs
+    ? [`${plural(rfqs.open, "RFQ")} unanswered`, `${rfqs.closingSoon} closing within ${SOON_DAYS} days`, rfqs.pastClosing ? `${rfqs.pastClosing} past closing` : null]
+        .filter(Boolean).join(", ")
+    : `RFQs: ${NONE}`;
+  const orders = pulse.posUndelivered !== null && pulse.pendingPayment !== null
+    ? `${plural(pulse.posUndelivered, "PO")} undelivered and ${formatMoney(pulse.pendingPayment)} pending payment`
+    : `POs undelivered: ${value(pulse.posUndelivered)}, pending payment: ${value(pulse.pendingPayment, formatMoney)}`;
+  const doing = tasks
+    ? `${plural(tasks.dueToday, "task")} due today, ${tasks.overdue} overdue, ${plural(tasks.mitsLeft, "MIT")} open`
+    : `Tasks: ${NONE}`;
+  return `${quoting}. ${orders}. ${doing}.`;
 }
 
-async function countOf(query) {
+const dueWords = (days, verb) =>
+  days < 0 ? `${plural(-days, "day")} overdue` : days === 0 ? `${verb} today` : days === 1 ? `${verb} tomorrow` : `${verb} in ${days} days`;
+const tone = (days) => (days === null || days > SOON_DAYS - 1 ? "blue" : days > 0 ? "amber" : "red");
+
+/**
+ * The "Needs you today" rows. approvals: a count. triage, rfqs (unquoted),
+ * tasks (due by today) and upcoming (due later): rows. null means unread.
+ */
+export function needsYou({ today, approvals, triage, rfqs, tasks, upcoming }) {
+  const days = (date) => (date ? dayNumber(date) - dayNumber(today) : null);
+  const row = (key, text, due, action, to, rank = due) => ({ key, text, tone: tone(due), action, to, rank });
+  const decision = (due) => Math.min(due ?? DECISION_RANK, DECISION_RANK);
+
+  const all = [
+    ...(approvals > 0
+      ? [row("approvals", `${plural(approvals, "proposal")} ${approvals === 1 ? "awaits" : "await"} your decision`, null, "Approve", "/agents", DECISION_RANK)]
+      : []),
+    ...(triage ?? []).map((t) => {
+      const due = days(t.closing_date);
+      const name = t.client_name ? `RFQ from ${t.client_name}${t.rfq_number ? ` (${t.rfq_number})` : ""}` : `RFQ: ${t.rfq_number || t.subject || "untitled"}`;
+      return row(`triage-${t.id}`, due === null ? name : `${name} \u00b7 ${dueWords(due, "closes")}`, due, "Triage", "/triage", decision(due));
+    }),
+    // An RFQ already past closing is not listed; the brief counts it.
+    ...(rfqs ?? []).filter((r) => days(r.closing_date) >= 0 && r.closing_date).map((r) => {
+      const due = days(r.closing_date);
+      return row(`rfq-${r.id}`, `Quote ${r.rfq_number || r.title} \u00b7 ${dueWords(due, "closes")}`, due, "Review", r.deal_id ? `/deals/${r.deal_id}` : "/pipeline");
+    }),
+    ...[...(tasks ?? []), ...(upcoming ?? [])].filter((t) => t.due_date).map((t) => {
+      const due = days(t.due_date);
+      return row(`task-${t.id}`, `${t.title} \u00b7 ${dueWords(due, "due")}`, due, "Review", "/planning");
+    }),
+  ];
+
+  return {
+    rows: all.sort((a, b) => a.rank - b.rank).slice(0, MAX_ROWS),
+    complete: [approvals, triage, rfqs, tasks, upcoming].every((s) => s !== null),
+  };
+}
+
+async function read(query, pick) {
   try {
-    const { count, error } = await query();
-    return error ? null : count ?? null;
+    const result = await query();
+    return result.error ? null : pick(result) ?? null;
   } catch {
     return null;
   }
 }
 
 /**
- * The two strip counts the homepage snapshot does not already hold, from the
- * tables the Barracks reads. null means unreadable. today is yyyy-mm-dd, Manila.
+ * What the box needs beyond the homepage snapshot, from the tables the Barracks
+ * reads. null means unreadable. today is yyyy-mm-dd, Manila.
  */
-export async function readStripCounts(client, today) {
+export async function readCommandData(client, today) {
   const head = { count: "exact", head: true };
-  const [approvals, moves] = await Promise.all([
-    countOf(() => client.from("agent_approvals").select("id", head).eq("status", "pending")),
-    countOf(() =>
+  const total = (r) => r.count;
+  const rows = (r) => r.data;
+  const [approvals, moves, triage, upcoming] = await Promise.all([
+    read(() => client.from("agent_approvals").select("id", head).eq("status", "pending"), total),
+    read(() =>
       client.from("activity_log").select("id", head)
         .in("entity_type", PIPELINE_ENTITIES)
         .in("action", MOVE_ACTIONS)
-        .gte("created_at", new Date(`${today}T00:00:00+08:00`).toISOString())
-    ),
+        .gte("created_at", new Date(`${today}T00:00:00+08:00`).toISOString()), total),
+    read(() =>
+      client.from("triage_queue").select("id, client_name, rfq_number, subject, closing_date")
+        .eq("status", "pending")
+        .order("closing_date", { ascending: true, nullsFirst: false })
+        .limit(MAX_ROWS), rows),
+    read(() =>
+      client.from("work_items").select("id, title, due_date")
+        .eq("type", "task")
+        .in("status", ["open", "in_progress"])
+        .gt("due_date", today)
+        .order("due_date", { ascending: true })
+        .limit(MAX_ROWS), rows),
   ]);
-  return { approvals, moves };
+  return { approvals, moves, triage, upcoming };
 }

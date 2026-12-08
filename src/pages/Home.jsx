@@ -14,9 +14,9 @@ import TaskPanel from "../components/TaskPanel";
 import { pushDueEventIfChanged } from "../lib/calendarEvents";
 import { pickFields } from "../lib/taskFields";
 import { useHierarchy } from "../lib/hierarchy";
-import ChiefOfStaffPanel from "../components/ChiefOfStaffPanel";
+import { ChiefOfStaffBody, ChiefOfStaffChips, ChiefOfStaffEmblem, OpenBarracks } from "../components/ChiefOfStaffPanel";
 import { readSnapshot } from "../lib/missionSnapshot";
-import { readStripCounts } from "../lib/chiefOfStaff";
+import { readCommandData } from "../lib/chiefOfStaff";
 import { manilaToday } from "../lib/dateUtils";
 import { mergeHitlist } from "../lib/hitlistMerge";
 import { pushMits, pushWorkItems } from "../lib/clickupSync";
@@ -188,10 +188,13 @@ function sentences(text) {
 const RITUAL_KEY = "mc_morning_dismissed";
 const ZONE_ORDER_KEY = "mc_zone_order";
 const WEEKLY_DROPS_KEY = "mc_weekly_drops";
-const DEFAULT_ZONE_ORDER = ["weekly", "work", "focus", "calendar"];
+const DEFAULT_ZONE_ORDER = ["pulse", "weekly", "work", "focus", "calendar"];
 // Zones from earlier layouts. Their content now lives in the Today row ("work")
 // or the Focus Engine; a saved order naming them is migrated in loadZoneOrder.
 const RETIRED_ZONES = ["crosshairs", "hitlist", "brewing", "growth"];
+// Command row: two boxes, reorderable (mc_cmd_order).
+const CMD_ORDER_KEY = "mc_cmd_order";
+const CMD_PANELS = ["cos", "pulse"];
 // Today row: three panels, reorderable (mc_row_order) with width presets (mc_work_widths).
 const ROW_ORDER_KEY = "mc_row_order";
 const WIDTHS_KEY = "mc_work_widths";
@@ -201,17 +204,18 @@ const WIDTH_PRESETS = {
   equal: { label: "Equal", flex: { mit: 1, hitlist: 1, brewing: 1 } },
   "hitlist-wide": { label: "Hitlist wide", flex: { mit: 25, hitlist: 50, brewing: 25 } },
 };
-function loadRowOrder() {
+/** A saved panel order is used only if it names every panel exactly once. */
+function loadPanelOrder(key, ids) {
   try {
-    const saved = JSON.parse(localStorage.getItem(ROW_ORDER_KEY));
+    const saved = JSON.parse(localStorage.getItem(key));
     const valid =
       Array.isArray(saved) &&
-      saved.length === ROW_PANELS.length &&
-      new Set(saved).size === ROW_PANELS.length &&
-      saved.every((id) => ROW_PANELS.includes(id));
-    return valid ? saved : ROW_PANELS;
+      saved.length === ids.length &&
+      new Set(saved).size === ids.length &&
+      saved.every((id) => ids.includes(id));
+    return valid ? saved : ids;
   } catch {
-    return ROW_PANELS;
+    return ids;
   }
 }
 function loadWidthPreset() {
@@ -222,9 +226,9 @@ function loadWidthPreset() {
     return "balanced";
   }
 }
-// The weekly plan is frozen in the first slot; only the other zones reorder.
+// The weekly plan is frozen in the second slot; only the other zones reorder.
 const FIXED_ZONE = "weekly";
-const FIXED_ZONE_INDEX = 0;
+const FIXED_ZONE_INDEX = 1;
 function withFixedZone(movable) {
   const order = movable.filter((id) => id !== FIXED_ZONE);
   order.splice(FIXED_ZONE_INDEX, 0, FIXED_ZONE);
@@ -285,6 +289,8 @@ function loadZoneOrder() {
       const w = order.indexOf(FIXED_ZONE);
       order.splice(w < 0 ? order.length : w + 1, 0, "work");
     }
+    // Orders saved before the Command zone get it at the top.
+    if (!order.includes("pulse")) order.unshift("pulse");
     DEFAULT_ZONE_ORDER.forEach((id) => !order.includes(id) && order.push(id));
     return withFixedZone(order);
   } catch {
@@ -503,10 +509,51 @@ function DragHandle({ visible }) {
 
 // Inner drop targets ignore zone drags so the zone reorder owns those.
 const isZoneDrag = (e) => e.dataTransfer.types.includes("zone-drag");
-// A Today-row panel being repositioned (dragged by its header).
-const isPanelDrag = (e) => e.dataTransfer.types.includes("work-panel");
+// A Command or Today-row box being repositioned (dragged by its header). Each
+// row has its own drag type, so a box can't land in the other row.
+const PANEL_DRAG_TYPES = ["work-panel", "cmd-panel"];
+const isPanelDrag = (e) => PANEL_DRAG_TYPES.some((t) => e.dataTransfer.types.includes(t));
 // Layout drags (zones, panels) never land on task drop targets.
 const isLayoutDrag = (e) => isZoneDrag(e) || isPanelDrag(e);
+
+/** Order and drag state for one row of boxes. type is its dataTransfer type. */
+function usePanelRow(type, ids, storageKey) {
+  const [order, setOrder] = useState(() => loadPanelOrder(storageKey, ids));
+  const [dragging, setDragging] = useState(null);
+  // Insertion line while a box is dragged: { id, side: "before" | "after" }.
+  const [insert, setInsert] = useState(null);
+  const dragRef = useRef(null);
+  const save = (next) => {
+    setOrder(next);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+  };
+  const clear = () => {
+    dragRef.current = null;
+    setDragging(null);
+    setInsert(null);
+  };
+  const move = (from, to, side) => {
+    if (from === to || !ids.includes(from)) return;
+    const rest = order.filter((p) => p !== from);
+    const at = rest.indexOf(to);
+    if (at < 0) return;
+    rest.splice(side === "before" ? at : at + 1, 0, from);
+    save(rest);
+  };
+  const shift = (id, delta) => {
+    const i = order.indexOf(id);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= order.length) return;
+    const next = [...order];
+    [next[i], next[j]] = [next[j], next[i]];
+    save(next);
+  };
+  return { type, order, dragging, setDragging, insert, setInsert, dragRef, clear, move, shift };
+}
 
 function PanelGrip() {
   return (
@@ -888,10 +935,10 @@ export default function Home() {
     if (request === snapshotRequest.current) setSnapshot(next);
   }, []);
 
-  // Chief of Staff strip: the counts the snapshot does not already hold.
-  const [stripCounts, setStripCounts] = useState(null);
-  const loadStripCounts = useCallback(async () => {
-    setStripCounts(await readStripCounts(supabase, manilaToday()));
+  // Chief of Staff box: what the snapshot does not already hold.
+  const [commandData, setCommandData] = useState(null);
+  const loadCommand = useCallback(async () => {
+    setCommandData(await readCommandData(supabase, manilaToday()));
   }, []);
 
   // ---- Auto-rejected quotation alerts (rfq_alerts, raised by the Pipeline page).
@@ -1110,11 +1157,11 @@ export default function Home() {
     const id = setInterval(() => {
       loadHitlist();
       loadPulse();
-      loadStripCounts();
+      loadCommand();
       loadDailyLog();
     }, 5 * 60 * 1000);
     return () => clearInterval(id);
-  }, [loadHitlist, loadPulse, loadStripCounts, loadDailyLog]);
+  }, [loadHitlist, loadPulse, loadCommand, loadDailyLog]);
 
   // Coming back to the tab (say, from ClickUp) shows what changed meanwhile.
   const focusedAt = useRef(0);
@@ -1124,7 +1171,7 @@ export default function Home() {
       focusedAt.current = Date.now();
       loadHitlist();
       loadPulse();
-      loadStripCounts();
+      loadCommand();
       loadDailyLog();
     };
     window.addEventListener("focus", onFocus);
@@ -1133,7 +1180,7 @@ export default function Home() {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [loadHitlist, loadPulse, loadStripCounts, loadDailyLog]);
+  }, [loadHitlist, loadPulse, loadCommand, loadDailyLog]);
 
   // Areas → projects → missions for the task panel (live tables, migration 0017).
   const { panel: hierarchy, reload: reloadHierarchy, areas, projects, missions } = useHierarchy();
@@ -1153,9 +1200,9 @@ export default function Home() {
 
   const loadAll = useCallback(async () => {
     setSyncing(true);
-    await Promise.allSettled([loadPulse(), loadStripCounts(), loadWeek(), loadDailyLog(), loadGrowth(), loadHitlist(), reloadHierarchy(), loadModule()]);
+    await Promise.allSettled([loadPulse(), loadCommand(), loadWeek(), loadDailyLog(), loadGrowth(), loadHitlist(), reloadHierarchy(), loadModule()]);
     setSyncing(false);
-  }, [loadPulse, loadStripCounts, loadWeek, loadDailyLog, loadGrowth, loadHitlist, reloadHierarchy, loadModule]);
+  }, [loadPulse, loadCommand, loadWeek, loadDailyLog, loadGrowth, loadHitlist, reloadHierarchy, loadModule]);
 
   useEffect(() => {
     loadAll();
@@ -2061,13 +2108,10 @@ export default function Home() {
       </>
     );
 
-  // ---- Today row: MIT | Hitlist | Brewing panels ----------------------------------------
-  const [rowOrder, setRowOrder] = useState(loadRowOrder);
+  // ---- Command row and Today row boxes -------------------------------------------------
+  const cmdRow = usePanelRow("cmd-panel", CMD_PANELS, CMD_ORDER_KEY);
+  const todayRow = usePanelRow("work-panel", ROW_PANELS, ROW_ORDER_KEY);
   const [widthPreset, setWidthPreset] = useState(loadWidthPreset);
-  const [draggingPanel, setDraggingPanel] = useState(null);
-  // Insertion line while a panel is dragged: { id, side: "before" | "after" }.
-  const [panelInsert, setPanelInsert] = useState(null);
-  const dragPanelRef = useRef(null);
   // HTML5 drag and drop is unreliable on touch, so phones reorder with chevrons.
   const [isMobile, setIsMobile] = useState(() => window.matchMedia?.("(max-width: 768px)").matches ?? false);
   useEffect(() => {
@@ -2086,50 +2130,20 @@ export default function Home() {
       /* ignore */
     }
   };
-  const saveRowOrder = (next) => {
-    setRowOrder(next);
-    try {
-      localStorage.setItem(ROW_ORDER_KEY, JSON.stringify(next));
-    } catch {
-      /* ignore */
-    }
-  };
-  const movePanel = (from, to, side) => {
-    if (from === to || !ROW_PANELS.includes(from)) return;
-    const rest = rowOrder.filter((p) => p !== from);
-    const at = rest.indexOf(to);
-    if (at < 0) return;
-    rest.splice(side === "before" ? at : at + 1, 0, from);
-    saveRowOrder(rest);
-  };
-  const shiftPanel = (id, delta) => {
-    const i = rowOrder.indexOf(id);
-    const j = i + delta;
-    if (i < 0 || j < 0 || j >= rowOrder.length) return;
-    const next = [...rowOrder];
-    [next[i], next[j]] = [next[j], next[i]];
-    saveRowOrder(next);
-  };
-  const clearPanelDrag = () => {
-    dragPanelRef.current = null;
-    setDraggingPanel(null);
-    setPanelInsert(null);
-  };
   const panelSide = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     return e.clientX < r.left + r.width / 2 ? "before" : "after";
   };
 
-  // One panel of the Today row. Only the header is draggable (task rows in the
-  // body have their own drags). The panel handles two kinds of drop: a panel
-  // move (dataTransfer type "work-panel") and, when taskDrop is given, a task
-  // dropped from another list — the same drop the old list areas accepted.
-  const workPanel = (id, { title, extra, sub, body, foot, taskDrop }) => {
-    const idx = rowOrder.indexOf(id);
-    const ins = panelInsert?.id === id ? panelInsert.side : null;
+  // One box of a row (Today by default). Only the header is draggable (task rows
+  // in the body have their own drags). The box handles two kinds of drop: a move
+  // within its row and, when taskDrop is given, a task dropped from another list.
+  const workPanel = (id, { lead, title, extra, sub, body, foot, taskDrop, flex }, row = todayRow) => {
+    const idx = row.order.indexOf(id);
+    const ins = row.insert?.id === id ? row.insert.side : null;
     const cls = [
       "work-panel",
-      draggingPanel === id && "wp-dragging",
+      row.dragging === id && "wp-dragging",
       ins === "before" && "wp-ins-l",
       ins === "after" && "wp-ins-r",
       taskDrop && overList === taskDrop.name && "drag-over-list",
@@ -2141,14 +2155,15 @@ export default function Home() {
         key={id}
         className={cls}
         data-panel-id={id}
-        style={{ flex: `${WIDTH_PRESETS[widthPreset].flex[id]} 1 0` }}
+        style={{ flex: flex ?? `${WIDTH_PRESETS[widthPreset].flex[id]} 1 0` }}
         onDragOver={(e) => {
           if (isZoneDrag(e)) return;
           if (isPanelDrag(e)) {
+            if (!e.dataTransfer.types.includes(row.type)) return;
             e.preventDefault();
             e.dataTransfer.dropEffect = "move";
-            const side = dragPanelRef.current === id ? null : panelSide(e);
-            setPanelInsert((prev) => (!side ? null : prev?.id === id && prev.side === side ? prev : { id, side }));
+            const side = row.dragRef.current === id ? null : panelSide(e);
+            row.setInsert((prev) => (!side ? null : prev?.id === id && prev.side === side ? prev : { id, side }));
             return;
           }
           if (!taskDrop) return;
@@ -2157,18 +2172,19 @@ export default function Home() {
         }}
         onDragLeave={(e) => {
           if (e.currentTarget.contains(e.relatedTarget)) return;
-          setPanelInsert((p) => (p?.id === id ? null : p));
+          row.setInsert((p) => (p?.id === id ? null : p));
           if (taskDrop) setOverList((n) => (n === taskDrop.name ? null : n));
         }}
         onDrop={(e) => {
           if (isZoneDrag(e)) return;
           if (isPanelDrag(e)) {
+            if (!e.dataTransfer.types.includes(row.type)) return;
             e.preventDefault();
             e.stopPropagation();
-            const from = e.dataTransfer.getData("work-panel") || dragPanelRef.current;
+            const from = e.dataTransfer.getData(row.type) || row.dragRef.current;
             const side = panelSide(e);
-            clearPanelDrag();
-            movePanel(from, id, side);
+            row.clear();
+            row.move(from, id, side);
             return;
           }
           if (!taskDrop) return;
@@ -2181,34 +2197,93 @@ export default function Home() {
           className="wp-head"
           draggable={!isMobile}
           onDragStart={(e) => {
-            e.stopPropagation();
-            e.dataTransfer.setData("work-panel", id);
+            e.stopPropagation(); // a box drag never starts a zone drag
+            e.dataTransfer.setData(row.type, id);
             e.dataTransfer.effectAllowed = "move";
             const panelEl = e.currentTarget.closest(".work-panel");
             if (panelEl) e.dataTransfer.setDragImage(panelEl, 24, 16);
-            dragPanelRef.current = id;
-            // Deferred so the drag image is captured before the panel fades.
-            setTimeout(() => setDraggingPanel(id), 0);
+            row.dragRef.current = id;
+            // Deferred so the drag image is captured before the box fades.
+            setTimeout(() => row.setDragging(id), 0);
           }}
-          onDragEnd={clearPanelDrag}
+          onDragEnd={row.clear}
         >
           <PanelGrip />
+          {lead}
           <span className="wp-title">{title}</span>
           {extra}
           <span className="wp-move">
-            <button type="button" aria-label="Move up" disabled={idx <= 0} onClick={() => shiftPanel(id, -1)}>
+            <button type="button" aria-label="Move up" disabled={idx <= 0} onClick={() => row.shift(id, -1)}>
               <svg viewBox="0 0 24 24">{ICONS.chevU}</svg>
             </button>
-            <button type="button" aria-label="Move down" disabled={idx >= rowOrder.length - 1} onClick={() => shiftPanel(id, 1)}>
+            <button type="button" aria-label="Move down" disabled={idx >= row.order.length - 1} onClick={() => row.shift(id, 1)}>
               <svg viewBox="0 0 24 24">{ICONS.chevD}</svg>
             </button>
           </span>
         </header>
         {sub}
         <div className="wp-body">{body}</div>
-        <div className="wp-foot">{foot}</div>
+        {foot && <div className="wp-foot">{foot}</div>}
       </section>
     );
+  };
+
+  // ---- Command row: Chief of Staff | Business Pulse ----------------------------------
+  const commandBoxes = {
+    cos: () =>
+      workPanel("cos", {
+        flex: "1 1 0",
+        lead: <ChiefOfStaffEmblem />,
+        title: "Chief of Staff",
+        extra: <OpenBarracks />,
+        body: (
+          <ChiefOfStaffBody
+            greeting={showRitual ? "" : `${greetingWord()}, ${firstName}.`}
+            snapshot={snapshot}
+            data={commandData}
+            mits={mits.map((label, i) => ({ label, done: Boolean(mitState[i]?.done) }))}
+            formatMoney={formatPeso}
+          />
+        ),
+        foot: <ChiefOfStaffChips snapshot={snapshot} data={commandData} />,
+      }, cmdRow),
+    pulse: () =>
+      workPanel("pulse", {
+        flex: "1 1 0",
+        title: "Business Pulse",
+        body: (
+          <div className="pulse">
+            <div className="stat blue" onClick={() => navigate("/pipeline")}>
+              <div className="stat-n" style={{ color: "var(--red)" }}>{pulse.rfqs ?? "–"}</div>
+              <div className="stat-lbl">RFQs unanswered</div>
+              <div className="stat-lnk">↗ Pipeline</div>
+            </div>
+            <div className="stat blue" onClick={() => navigate("/pipeline")}>
+              <div className="stat-n" style={{ color: "var(--orange)" }}>{pulse.pos ?? "–"}</div>
+              <div className="stat-lbl">POs undelivered</div>
+              <div className="stat-lnk">↗ Pipeline</div>
+            </div>
+            <div className="stat amber" onClick={openPayDrawer}>
+              <div className="stat-n" style={{ color: "var(--amber)" }}>{formatPeso(pulse.pending)}</div>
+              <div className="stat-lbl">Pending payment</div>
+              <div
+                className="stat-lnk am"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate("/ledger");
+                }}
+              >
+                ↗ Ledger
+              </div>
+            </div>
+            <div className="stat green" onClick={() => navigate("/pipeline")}>
+              <div className="stat-n" style={{ color: "var(--green)" }}>{pulse.completed ?? "–"}</div>
+              <div className="stat-lbl">Completed this year</div>
+              <div className="stat-lnk gr">↗ History</div>
+            </div>
+          </div>
+        ),
+      }, cmdRow),
   };
 
   // ---- Learning hub -------------------------------------------------------------------
@@ -2446,6 +2521,15 @@ export default function Home() {
   };
 
   const zones = {
+    pulse: (
+      <div key="pulse" {...zoneProps("pulse")}>
+        {zoneHead("pulse", "Command")}
+        <div className="wp-row">
+          {cmdRow.order.map((pid) => commandBoxes[pid]())}
+        </div>
+      </div>
+    ),
+
     weekly: (
       <div key="weekly" data-zone-id="weekly" className="zone-wrap">
         {zoneHead(
@@ -2681,7 +2765,7 @@ export default function Home() {
           </>
         )}
         <div className="wp-row">
-          {rowOrder.map((pid) => panels[pid]())}
+          {todayRow.order.map((pid) => panels[pid]())}
         </div>
       </div>
     ),
@@ -2870,59 +2954,14 @@ export default function Home() {
             </div>
           )}
 
-          <ChiefOfStaffPanel
-            greeting={`${greetingWord()}, ${firstName}.`}
-            snapshot={snapshot}
-            counts={stripCounts}
-            mits={mits.map((label, i) => ({ label, done: Boolean(mitState[i]?.done) }))}
-            onShowHitlist={() =>
-              document.querySelector('[data-panel-id="hitlist"]')?.scrollIntoView({ behavior: "smooth", block: "center" })
-            }
-          />
-
-          <div className="home-col">
-              <section className="pulse-top" aria-label="Business pulse">
-                <div className="zlbl zlbl-fixed">Business pulse</div>
-                <div className="pulse">
-              <div className="stat blue" onClick={() => navigate("/pipeline")}>
-                <div className="stat-n" style={{ color: "var(--red)" }}>{pulse.rfqs ?? "–"}</div>
-                <div className="stat-lbl">RFQs unanswered</div>
-                <div className="stat-lnk">↗ Pipeline</div>
-              </div>
-              <div className="stat blue" onClick={() => navigate("/pipeline")}>
-                <div className="stat-n" style={{ color: "var(--orange)" }}>{pulse.pos ?? "–"}</div>
-                <div className="stat-lbl">POs undelivered</div>
-                <div className="stat-lnk">↗ Pipeline</div>
-              </div>
-              <div className="stat amber" onClick={openPayDrawer}>
-                <div className="stat-n stat-n-peso" style={{ color: "var(--amber)" }}>{formatPeso(pulse.pending)}</div>
-                <div className="stat-lbl">Pending payment</div>
-                <div
-                  className="stat-lnk am"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    navigate("/ledger");
-                  }}
-                >
-                  ↗ Ledger
-                </div>
-              </div>
-              <div className="stat green" onClick={() => navigate("/pipeline")}>
-                <div className="stat-n" style={{ color: "var(--green)" }}>{pulse.completed ?? "–"}</div>
-                <div className="stat-lbl">Completed this year</div>
-                <div className="stat-lnk gr">↗ History</div>
-              </div>
-                </div>
-              </section>
-              <div className="page">
-                {zoneOrder.map((id) => (
-                  <Fragment key={id}>
-                    {zones[id]}
-                    {/* The task bar is pinned directly below the (fixed) Weekly Plan. */}
-                    {id === FIXED_ZONE && newTaskBar}
-                  </Fragment>
-                ))}
-              </div>
+          <div className="page">
+            {zoneOrder.map((id) => (
+              <Fragment key={id}>
+                {zones[id]}
+                {/* The task bar is pinned directly below the (fixed) Weekly Plan. */}
+                {id === FIXED_ZONE && newTaskBar}
+              </Fragment>
+            ))}
           </div>
         </div>
       </div>
