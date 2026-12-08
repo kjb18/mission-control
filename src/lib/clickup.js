@@ -33,6 +33,7 @@ function normalizeTask(task) {
     name: task.name,
     status: task.status?.status ?? "unknown",
     url: task.url,
+    priority: task.priority?.priority ?? null,
     dueDate: dueDateMs ? new Date(dueDateMs) : null,
     lastActivity: dateUpdatedMs ? new Date(dateUpdatedMs) : null,
     daysSinceActivity,

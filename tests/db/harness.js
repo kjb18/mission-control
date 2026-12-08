@@ -35,10 +35,15 @@ const SUPABASE_STAND_IN = `
        on conflict (jobname) do update set schedule = excluded.schedule, command = excluded.command $$;
   create schema net;
   create table net.requests (url text, headers jsonb, body jsonb);
-  create function net.http_post(url text, headers jsonb, body jsonb) returns bigint language sql as
+  create function net.http_post(url text, headers jsonb, body jsonb, timeout_milliseconds int default 5000)
+    returns bigint language sql as
     $$ insert into net.requests values (url, headers, body); select 1::bigint $$;
   create schema vault;
-  create table vault.decrypted_secrets (name text, decrypted_secret text);
+  create table vault.decrypted_secrets (name text, decrypted_secret text, id uuid default gen_random_uuid());
+  create function vault.create_secret(secret text, name text) returns uuid language sql as
+    $$ insert into vault.decrypted_secrets (name, decrypted_secret) values (name, secret) returning id $$;
+  create function vault.update_secret(secret_id uuid, secret text) returns void language sql as
+    $$ update vault.decrypted_secrets set decrypted_secret = secret where id = secret_id $$;
 
   grant usage on schema public, auth, storage to anon, authenticated, service_role;
   grant all on all tables in schema storage to anon, authenticated, service_role;

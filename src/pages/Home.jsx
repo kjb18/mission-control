@@ -18,6 +18,8 @@ import AgentStatusPanel from "../components/agents/AgentStatusPanel";
 import ChiefOfStaffPanel from "../components/ChiefOfStaffPanel";
 import { readSnapshot } from "../lib/missionSnapshot";
 import { manilaToday } from "../lib/dateUtils";
+import { mergeHitlist } from "../lib/hitlistMerge";
+import { pushMits, pushWorkItems } from "../lib/clickupSync";
 
 /* =============================================================================
    Self-contained homepage — a direct port of the approved reference artifact
@@ -736,6 +738,52 @@ function deleteTaskProps(key) {
   writeJson(TASK_PROPS_KEY, all);
 }
 
+// ---- Hitlist items and the rows behind them ----------------------------------
+const WORK_ITEM_COLUMNS =
+  "id, title, created_at, status, priority, notes, due_date, due_time, area_id, project_id, mission_id, clickup_task_id, clickup_url, clickup_adopted";
+const STATUS_LABEL = { open: "Open", in_progress: "In Progress", done: "Done", dropped: "Dropped" };
+const CLICKUP_PRIORITY = { urgent: "Hot", high: "Hot", normal: "Medium", low: "Low" };
+const dropEmpty = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== ""));
+
+/** Panel fields as stored: from the work_items row, else from the ClickUp task. */
+function storedFields(item, names) {
+  const row = item?.row;
+  if (row) {
+    return {
+      status: STATUS_LABEL[row.status] ?? "Open",
+      priority: row.priority ?? "Medium",
+      notes: row.notes ?? "",
+      due_date: row.due_date ?? "",
+      due_time: row.due_time?.slice(0, 5) ?? "",
+      area: names.area(row.area_id),
+      project: names.project(row.project_id),
+      mission: names.mission(row.mission_id),
+    };
+  }
+  const cu = item?.clickup;
+  if (!cu) return {};
+  // ClickUp stores a date without a time at 04:00.
+  const time = cu.dueDate ? manilaHM(cu.dueDate) : "";
+  return dropEmpty({
+    priority: CLICKUP_PRIORITY[cu.priority],
+    due_date: cu.dueDate ? isoDate(toManila(cu.dueDate)) : "",
+    due_time: time === "04:00" ? "" : time,
+  });
+}
+
+/** What a Hitlist task takes with it when it is promoted to MIT. */
+function mitLink(item, names) {
+  if (!item) return {};
+  const { status: _status, ...fields } = storedFields(item, names);
+  return dropEmpty({
+    ...fields,
+    work_item_id: item.workItemId,
+    clickup_task_id: item.clickupId,
+    clickup_url: item.row?.clickup_url ?? item.clickup?.url,
+    clickup_adopted: item.row ? item.row.clickup_adopted : item.clickupId ? true : null,
+  });
+}
+
 // Single click opens the panel, double click toggles done. The single-click
 // action waits briefly so a double click doesn't also open the panel.
 function useClickOrDouble() {
@@ -802,6 +850,8 @@ export default function Home() {
   // logTasks (daily_logs.tasks).
   const [hitlist, setHitlist] = useState([]);
   const [mcTasks, setMcTasks] = useState([]);
+  // Done and dropped work_items, so their ClickUp and typed copies stay hidden.
+  const [closedTasks, setClosedTasks] = useState([]);
   const [logTasks, setLogTasks] = useState([]);
   const logTasksRef = useRef([]);
   logTasksRef.current = logTasks;
@@ -821,6 +871,11 @@ export default function Home() {
   const [triagePending, setTriagePending] = useState(0);
   const schema = useRef({ mitColumns: false, mitDone: false, mitMeta: false });
   const savedMitCount = useRef(0);
+  // MIT saves run one at a time, as do the ClickUp pushes that follow them.
+  const mitSaves = useRef(Promise.resolve());
+  const mitPushes = useRef(Promise.resolve());
+  const mitLinks = useRef({}); // clickup_key -> { clickup_task_id, clickup_url }
+  const logVersion = useRef(0); // bumped by local edits, so an older read is ignored
 
   // Pending triage items, for the pill under the greeting.
   useEffect(() => {
@@ -936,6 +991,8 @@ export default function Home() {
   }, []);
 
   const loadDailyLog = useCallback(async () => {
+    await mitSaves.current;
+    const version = logVersion.current;
     const today = isoDate(getManilaDate());
     const [mitColumns, mitDone, mitMeta, tasksCol] = await Promise.all([
       dailyLogsHasColumns("mit_1,mit_2,mit_3"),
@@ -960,6 +1017,7 @@ export default function Home() {
         }))
       : (row?.mits ?? []).map((label) => ({ label, state: EMPTY_MIT_STATE }));
     const loaded = slots.filter((s) => isLabel(s.label)).slice(0, 3);
+    if (version !== logVersion.current) return;
     savedMitCount.current = loaded.length;
     setMits(loaded.map((s) => s.label));
     setMitState(loaded.map((s) => s.state));
@@ -988,54 +1046,101 @@ export default function Home() {
     setSeoOkr((okrs.data ?? []).find((o) => /seo/i.test(o.title ?? o.objective ?? "")) ?? null);
   }, []);
 
+  // GET /rest/v1/work_items?status=in.(open,in_progress)&type=eq.task&order=created_at.asc&limit=500
+  const loadWorkItems = useCallback(async () => {
+    const [open, closed] = await Promise.all([
+      supabase
+        .from("work_items")
+        .select(WORK_ITEM_COLUMNS)
+        .in("status", ["open", "in_progress"])
+        .eq("type", "task")
+        .order("created_at", { ascending: true })
+        .limit(HITLIST_MAX),
+      supabase
+        .from("work_items")
+        .select("id, title, created_at, clickup_task_id")
+        .in("status", ["done", "dropped"])
+        .eq("type", "task")
+        .order("updated_at", { ascending: false })
+        .limit(HITLIST_MAX),
+    ]);
+    if (open.error || closed.error) {
+      console.warn("[Home] work_items hitlist failed:", (open.error ?? closed.error).message);
+      return;
+    }
+    setClosedTasks(
+      (closed.data ?? []).map((w) => ({ workItemId: w.id, clickupId: w.clickup_task_id, title: w.title, createdAt: w.created_at }))
+    );
+    setMcTasks(
+      (open.data ?? []).map((w) => ({
+        id: `mc-${w.id}`,
+        workItemId: w.id,
+        clickupId: w.clickup_task_id,
+        label: w.title,
+        age: Math.max(0, Math.floor((Date.now() - new Date(w.created_at).getTime()) / 86400000)) || 0,
+        source: "mc",
+        row: w,
+      }))
+    );
+  }, []);
+
   const loadHitlist = useCallback(async () => {
     const loadClickUp = async () => {
       try {
         const tasks = await fetchAdminBacklogTasks();
         setHitlistError(null);
-        setHitlist(tasks.map((t) => ({ id: t.id, label: t.name, age: t.daysSinceActivity ?? 0, source: "clickup" })));
+        setHitlist(
+          tasks.map((t) => ({
+            id: t.id,
+            label: t.name,
+            age: t.daysSinceActivity ?? 0,
+            source: "clickup",
+            clickup: { url: t.url, dueDate: t.dueDate, priority: t.priority },
+          }))
+        );
       } catch (e) {
         console.warn("[Home] ClickUp hitlist failed:", e.message);
         setHitlistError(e.message);
       }
     };
-    // GET /rest/v1/work_items?status=in.(open,in_progress)&type=eq.task&order=created_at.asc&limit=500
-    const loadWorkItems = async () => {
-      const { data, error } = await supabase
-        .from("work_items")
-        .select("id, title, created_at")
-        .in("status", ["open", "in_progress"])
-        .eq("type", "task")
-        .order("created_at", { ascending: true })
-        .limit(HITLIST_MAX);
-      if (error) {
-        console.warn("[Home] work_items hitlist failed:", error.message);
-        return;
-      }
-      setMcTasks(
-        (data ?? []).map((w) => ({
-          id: `mc-${w.id}`,
-          label: w.title,
-          age: Math.max(0, Math.floor((Date.now() - new Date(w.created_at).getTime()) / 86400000)) || 0,
-          source: "mc",
-        }))
-      );
-    };
     await Promise.allSettled([loadClickUp(), loadWorkItems()]);
     setHitlistSyncedAt(new Date());
-  }, []);
+  }, [loadWorkItems]);
 
   // Re-fetch both hitlist sources every 5 minutes.
   useEffect(() => {
     const id = setInterval(() => {
       loadHitlist();
       loadPulse();
+      loadDailyLog();
     }, 5 * 60 * 1000);
     return () => clearInterval(id);
-  }, [loadHitlist, loadPulse]);
+  }, [loadHitlist, loadPulse, loadDailyLog]);
+
+  // Coming back to the tab (say, from ClickUp) shows what changed meanwhile.
+  const focusedAt = useRef(0);
+  useEffect(() => {
+    const onFocus = () => {
+      if (document.visibilityState !== "visible" || Date.now() - focusedAt.current < 15000) return;
+      focusedAt.current = Date.now();
+      loadHitlist();
+      loadPulse();
+      loadDailyLog();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [loadHitlist, loadPulse, loadDailyLog]);
 
   // Areas → projects → missions for the task panel (live tables, migration 0017).
-  const { panel: hierarchy, reload: reloadHierarchy } = useHierarchy();
+  const { panel: hierarchy, reload: reloadHierarchy, areas, projects, missions } = useHierarchy();
+  const hierarchyNames = useMemo(() => {
+    const name = (list) => (id) => list.find((x) => x.id === id)?.name ?? "";
+    return { area: name(areas), project: name(projects), mission: name(missions) };
+  }, [areas, projects, missions]);
 
   const loadModule = useCallback(async () => {
     try {
@@ -1073,13 +1178,7 @@ export default function Home() {
   // next: MIT labels in order. nextState: matching [{ done, meta }]; when
   // omitted, each label keeps the state it already had, so done flags and
   // properties follow a MIT when the list is reordered or compacted.
-  const persistMits = useCallback(async (next, nextStateArg) => {
-    const byLabel = new Map(mitsRef.current.map((l, i) => [l, mitStateRef.current[i]]));
-    const nextState = nextStateArg ?? next.map((l) => byLabel.get(l) ?? EMPTY_MIT_STATE);
-    mitsRef.current = next;
-    mitStateRef.current = nextState;
-    setMits(next);
-    setMitState(nextState);
+  const saveMits = useCallback(async (next, nextState) => {
     const today = isoDate(getManilaDate());
     const { mitDone, mitMeta } = schema.current;
     let payload;
@@ -1117,12 +1216,56 @@ export default function Home() {
     });
     if (!res.ok) console.warn("[Home] saving MITs to daily_logs failed:", res.status, await res.text());
     else savedMitCount.current = next.length;
+    return res.ok;
   }, []);
+
+  // Pushes today's MITs and keeps the ClickUp ids that come back.
+  const syncMits = useCallback(async (date, keys) => {
+    const results = (await pushMits(date, keys)).filter((r) => r.clickup_task_id);
+    if (!results.length) return;
+    results.forEach((r) => {
+      mitLinks.current[r.key] = { clickup_task_id: r.clickup_task_id, clickup_url: r.clickup_url };
+    });
+    const linked = mitStateRef.current.map((st) => {
+      const link = mitLinks.current[st.meta?.clickup_key];
+      return link ? { ...st, meta: { ...st.meta, ...link } } : st;
+    });
+    mitStateRef.current = linked;
+    setMitState(linked);
+  }, []);
+
+  const persistMits = useCallback(
+    (next, nextStateArg) => {
+      const byLabel = new Map(mitsRef.current.map((l, i) => [l, mitStateRef.current[i]]));
+      // Each MIT carries a key, so its ClickUp link follows it between slots.
+      const nextState = (nextStateArg ?? next.map((l) => byLabel.get(l) ?? EMPTY_MIT_STATE)).map((st) =>
+        st.meta?.clickup_key ? st : { ...st, meta: { ...st.meta, clickup_key: crypto.randomUUID() } }
+      );
+      mitsRef.current = next;
+      mitStateRef.current = nextState;
+      logVersion.current += 1;
+      setMits(next);
+      setMitState(nextState);
+      const date = isoDate(getManilaDate());
+      const saved = mitSaves.current
+        .then(() => saveMits(next, nextState))
+        .catch((e) => console.warn("[Home] saving MITs to daily_logs failed:", e.message));
+      mitSaves.current = saved;
+      mitPushes.current = mitPushes.current
+        .then(async () => {
+          if (await saved) await syncMits(date, nextState.slice(0, next.length).map((st) => st.meta.clickup_key));
+        })
+        .catch((e) => console.warn("[Home] MIT sync failed:", e.message));
+      return saved;
+    },
+    [saveMits, syncMits]
+  );
 
   // Tasks typed on this page: saved as today's daily_logs.tasks
   // [{ id, text, done, createdAt }] (migration 0015).
   const persistLogTasks = useCallback(async (next) => {
     logTasksRef.current = next;
+    logVersion.current += 1;
     setLogTasks(next);
     if (!schema.current.tasks) {
       console.warn("[Home] daily_logs has no tasks column — hitlist task kept in local state only.");
@@ -1134,42 +1277,72 @@ export default function Home() {
     if (error) console.warn("[Home] saving hitlist tasks to daily_logs failed:", error.message);
   }, []);
 
-  const addToHitlist = useCallback(async (label) => {
-    persistLogTasks([
-      { id: `local-${Date.now()}`, text: label, done: false, createdAt: new Date().toISOString() },
-      ...logTasksRef.current,
-    ]);
-    const { data: area } = await supabase.from("areas").select("id").eq("name", "Systems").maybeSingle();
-    const { error } = await supabase
-      .from("work_items")
-      .insert({ title: label, type: "task", status: "open", area_id: area?.id ?? null });
-    if (error) console.warn("[Home] work_items unavailable — hitlist task kept in local state only:", error.message);
-  }, [persistLogTasks]);
+  const addToHitlist = useCallback(
+    async (label, extra = {}) => {
+      const localId = `local-${Date.now()}`;
+      persistLogTasks([{ id: localId, text: label, done: false, createdAt: new Date().toISOString() }, ...logTasksRef.current]);
+      const { data: area } = await supabase.from("areas").select("id").eq("name", "Systems").maybeSingle();
+      const { data, error } = await supabase
+        .from("work_items")
+        .insert({ title: label, type: "task", status: "open", area_id: area?.id ?? null, ...extra })
+        .select("id")
+        .single();
+      if (error) {
+        console.warn("[Home] work_items unavailable — hitlist task kept in local state only:", error.message);
+        return;
+      }
+      persistLogTasks(logTasksRef.current.map((t) => (t.id === localId ? { ...t, work_item_id: data.id } : t)));
+      loadWorkItems();
+      pushWorkItems([data.id]).then(loadWorkItems);
+    },
+    [persistLogTasks, loadWorkItems]
+  );
 
-  // Hitlist as shown: every ClickUp task and Mission Control work_item (deduped
-  // by title, ClickUp wins) plus today's typed tasks not already present by
-  // title, stalest first. Ties keep ClickUp, then Mission Control, then typed.
-  const hitlistView = useMemo(() => {
-    const byAge = (a, b) => b.age - a.age;
-    const seen = new Set();
-    const keep = (t) => {
-      const k = t.label.trim().toLowerCase();
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    };
-    const clickup = [...hitlist].sort(byAge).filter(keep);
-    const mc = [...mcTasks].sort(byAge).filter(keep);
-    const local = logTasks
-      .filter((t) => !seen.has(t.text.trim().toLowerCase()))
-      .map((t) => ({
-        id: t.id,
-        label: t.text,
-        age: Math.max(0, Math.floor((Date.now() - new Date(t.createdAt).getTime()) / 86400000)) || 0,
-        local: true,
-      }));
-    return [...clickup, ...mc, ...local].sort(byAge);
-  }, [hitlist, mcTasks, logTasks]);
+  // A MIT demoted to the Hitlist keeps its ClickUp task.
+  const demoteMit = useCallback(
+    async (label, state, pushed) => {
+      await pushed; // a MIT added a moment ago may still be getting its id
+      const meta = { ...state?.meta, ...mitLinks.current[state?.meta?.clickup_key] };
+      const find = async (column, value) =>
+        value ? (await supabase.from("work_items").select("id").eq(column, value).maybeSingle()).data : null;
+      const existing = (await find("id", meta.work_item_id)) ?? (await find("clickup_task_id", meta.clickup_task_id));
+      if (existing) {
+        const { error } = await supabase.from("work_items").update({ title: label, status: "open" }).eq("id", existing.id);
+        if (error) console.warn("[Home] reopening the demoted task failed:", error.message);
+        await loadWorkItems();
+        pushWorkItems([existing.id]).then(loadWorkItems);
+        return;
+      }
+      const time = meta.due_time || meta.time || null;
+      await addToHitlist(
+        label,
+        dropEmpty({
+          notes: meta.notes,
+          priority: meta.priority,
+          due_date: meta.due_date || (time ? isoDate(getManilaDate()) : null),
+          due_time: time,
+          clickup_task_id: meta.clickup_task_id,
+          clickup_url: meta.clickup_url,
+          clickup_adopted: meta.clickup_adopted,
+        })
+      );
+    },
+    [addToHitlist, loadWorkItems]
+  );
+
+  // Hitlist as shown: ClickUp tasks, Mission Control work_items and today's typed
+  // tasks, matched by ClickUp id (lib/hitlistMerge.js), stalest first.
+  const hitlistView = useMemo(
+    () =>
+      mergeHitlist({
+        clickup: hitlist,
+        mc: mcTasks,
+        closed: closedTasks,
+        logTasks,
+        mits: mitState.map((st) => ({ clickupId: st.meta?.clickup_task_id, workItemId: st.meta?.work_item_id })),
+      }),
+    [hitlist, mcTasks, closedTasks, logTasks, mitState]
+  );
 
   // ---- Cross-out (double click) --------------------------------------------------------
   const clickOrDouble = useClickOrDouble();
@@ -1250,15 +1423,25 @@ export default function Home() {
   };
   const openHitlistPanel = (t) => {
     const meta = hitlistMeta[t.id] ?? {};
+    const stored = storedFields(t, hierarchyNames);
     openPanel({
       kind: "hitlist",
       id: t.id,
       local: t.local,
+      workItemId: t.workItemId,
+      clickupId: t.clickupId,
+      clickupUrl: t.row?.clickup_url ?? t.clickup?.url,
       title: meta.label ?? t.label,
-      source: t.local ? "Hitlist · added here" : t.source === "mc" ? "Hitlist · Mission Control task" : "Hitlist · ClickUp task",
-      fields: { ...pickFields(meta.props), status: meta.props?.status ?? (meta.done ? "Done" : "Open") },
+      source: t.local
+        ? "Hitlist · added here"
+        : t.source === "mc"
+          ? "Hitlist · Mission Control task"
+          : t.workItemId
+            ? "Hitlist · Mission Control task in ClickUp"
+            : "Hitlist · ClickUp task",
+      fields: { ...pickFields(meta.props), status: meta.props?.status ?? (meta.done ? "Done" : "Open"), ...stored },
       canDelete: Boolean(t.local),
-      deleteNote: t.local ? null : t.source === "mc" ? "Mission Control tasks are removed in Work Items." : "ClickUp tasks are removed in ClickUp.",
+      deleteNote: t.local ? null : t.workItemId ? "Mission Control tasks are removed in Planning." : "ClickUp tasks are removed in ClickUp.",
     });
   };
   const openCrosshairsPanel = (t) => {
@@ -1323,9 +1506,10 @@ export default function Home() {
   const sendCarryoverToHitlist = async () => {
     const { sunISO, labels } = carryover;
     const { data: area } = await supabase.from("areas").select("id").eq("name", "Systems").maybeSingle();
-    const { error } = await supabase
+    const { data: added, error } = await supabase
       .from("work_items")
-      .insert(labels.map((title) => ({ title, status: "open", type: "task", area_id: area?.id ?? null })));
+      .insert(labels.map((title) => ({ title, status: "open", type: "task", area_id: area?.id ?? null })))
+      .select("id");
     if (error) {
       console.warn("[Home] moving last week's tasks to work_items failed:", error.message);
       showCalToast(`Couldn't move tasks to Hitlist: ${error.message}`, false);
@@ -1340,6 +1524,7 @@ export default function Home() {
     writeWeeklyDrops(drops);
     dismissCarryover();
     loadHitlist();
+    pushWorkItems((added ?? []).map((w) => w.id)).then(loadWorkItems);
     showCalToast(`${labels.length} task${labels.length === 1 ? "" : "s"} moved to Hitlist`);
   };
 
@@ -1372,7 +1557,8 @@ export default function Home() {
       if (t.local && title !== t.title) {
         persistLogTasks(logTasksRef.current.map((x) => (x.id === t.id ? { ...x, text: title } : x)));
       }
-      // Mirror to work_items: update the row with this task's title, else add one.
+      // Mirror to work_items: the row behind this entry (by id, then ClickUp id,
+      // then title for entries with neither), else a new one.
       const row = {
         title,
         type: "task",
@@ -1385,12 +1571,22 @@ export default function Home() {
         project_id: hierarchy.ids.project(fields.project),
         mission_id: hierarchy.ids.mission(fields.mission),
       };
-      const existing = await supabase.from("work_items").select("id").eq("title", t.title).limit(1).maybeSingle();
+      let existing = { data: t.workItemId ? { id: t.workItemId } : null, error: null };
+      if (!existing.data) {
+        const query = supabase.from("work_items").select("id");
+        existing = await (t.clickupId ? query.eq("clickup_task_id", t.clickupId) : query.eq("title", t.title).is("clickup_task_id", null))
+          .limit(1)
+          .maybeSingle();
+      }
+      const link = t.clickupId ? { clickup_task_id: t.clickupId, clickup_url: t.clickupUrl ?? null, clickup_adopted: true } : {};
       const res = existing.data
-        ? await supabase.from("work_items").update(row).eq("id", existing.data.id)
-        : await supabase.from("work_items").insert(row);
+        ? await supabase.from("work_items").update(row).eq("id", existing.data.id).select("id").single()
+        : await supabase.from("work_items").insert({ ...row, ...link }).select("id").single();
       if (existing.error || res.error) {
         console.warn("[Home] saving hitlist task to work_items failed:", (existing.error ?? res.error).message);
+      } else {
+        await loadWorkItems();
+        pushWorkItems([res.data.id]).then(loadWorkItems);
       }
     } else if (t.kind === "crosshairs") {
       const { error } = await supabase.from("companies").update({ name: title, priority, notes: notes || null }).eq("id", t.id);
@@ -1767,13 +1963,14 @@ export default function Home() {
   // workPanel() route here for every drag that isn't a zone or panel move.
   const [overList, setOverList] = useState(null);
 
-  const dropOnMits = (lb, src) => {
+  const dropOnMits = (lb, src, itemId) => {
     if (!lb || src === "mit" || mits.includes(lb)) return;
     if (mits.length >= 3) {
       showCalToast("MITs are full, finish or demote one first.", false);
       return;
     }
-    persistMits([...mits, lb]);
+    const link = src === "hitlist" ? mitLink(hitlistView.find((t) => t.id === itemId), hierarchyNames) : {};
+    persistMits([...mits, lb], Object.keys(link).length ? [...mitStateRef.current, { done: false, meta: link }] : undefined);
     // A chip taken off the calendar leaves mc_weekly_drops too, so it can't reappear.
     if (src === "week") removeLocalChip(lb);
   };
@@ -1785,8 +1982,10 @@ export default function Home() {
     }
     if (src !== "mit") return;
     if (!mits.includes(lb)) return;
+    const state = mitStateRef.current[mits.indexOf(lb)];
+    const pushed = mitPushes.current;
     persistMits(mits.filter((m) => m !== lb));
-    addToHitlist(lb);
+    demoteMit(lb, state, pushed);
   };
 
   // ---- Zone reorder -------------------------------------------------------------------
@@ -1975,7 +2174,7 @@ export default function Home() {
           if (!taskDrop) return;
           e.preventDefault();
           setOverList(null);
-          taskDrop.onDrop(e.dataTransfer.getData("text/plain"), e.dataTransfer.getData("source"));
+          taskDrop.onDrop(e.dataTransfer.getData("text/plain"), e.dataTransfer.getData("source"), e.dataTransfer.getData("hitlist-id"));
         }}
       >
         <header
@@ -2080,6 +2279,9 @@ export default function Home() {
                   <div
                     key={`${i}-${m}`}
                     className={`mit-row${mitState[i]?.done ? " mit-done" : ""}`}
+                    {...(mitState[i]?.meta?.clickup_sync === "deleted" && !mitState[i].done
+                      ? { style: { opacity: 0.5 }, title: "Deleted in ClickUp" }
+                      : {})}
                     {...clickOrDouble(() => openMitPanel(i), () => toggleMitDone(i))}
                     draggable={!editing}
                     onDragStart={(e) => {
@@ -2196,6 +2398,7 @@ export default function Home() {
                   onDragStart={(e) => {
                     e.dataTransfer.setData("text/plain", hitlistMeta[t.id]?.label ?? t.label);
                     e.dataTransfer.setData("source", "hitlist");
+                    e.dataTransfer.setData("hitlist-id", t.id);
                   }}
                 >
                   <div className="bl-dot" style={{ background: color }}></div>
