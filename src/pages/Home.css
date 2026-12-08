@@ -90,47 +90,40 @@ body { font-family: var(--font); background: var(--bg); color: var(--t1); font-s
 .ch-a { font-size: 11px; color: var(--blue); cursor: pointer; font-weight: 500; }
 .ch-a.pur { color: var(--purple); }
 
-/* ── CHIEF OF STAFF STRIP ── one row, never stacked; Ultra Power navy and gold */
-.cos-strip { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 12px; height: 56px; flex-shrink: 0; margin: 12px 20px 0; padding: 0 16px; background: var(--white); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-sm); }
-.cos-emblem { flex: none; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: #0b2545; box-shadow: inset 0 0 0 2px #c9a227; }
-.cos-emblem svg { width: 18px; height: 18px; fill: none; stroke: #c9a227; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-.cos-text { flex: 0 1 auto; min-width: 0; }
-.cos-greet, .cos-brief { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cos-greet { font-size: 13px; font-weight: 700; line-height: 1.3; color: #0b2545; }
-.cos-brief { font-size: 11px; line-height: 1.4; color: var(--t3); }
-.cos-space { flex: 1 1 0; }
-.cos-chips { flex: none; display: flex; flex-wrap: nowrap; gap: 6px; min-width: 0; }
-.cos-chip { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 20px; background: var(--white); font-family: var(--font); font-size: 11px; font-weight: 500; color: var(--t2); text-decoration: none; white-space: nowrap; cursor: pointer; }
+/* ── COMMAND ZONE: Chief of Staff | Business Pulse ── boxes reuse .work-panel */
+.cos-emblem { flex: none; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: #0b2545; box-shadow: inset 0 0 0 2px #c9a227; }
+.cos-emblem svg { width: 16px; height: 16px; fill: none; stroke: #c9a227; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.cos-body { padding: 8px 14px; }
+.cos-greet { font-size: 15px; font-weight: 600; line-height: 1.35; min-height: 20px; color: #0b2545; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cos-brief { margin-top: 3px; font-size: 12px; line-height: 1.45; color: var(--t2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.cos-label { margin: 8px 0 2px; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--t4); }
+.cos-needs { list-style: none; }
+.cos-need { display: flex; align-items: center; gap: 8px; height: 23px; font-size: 12px; }
+.cos-need .ch-a { flex: none; text-decoration: none; }
+.cos-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.cos-dot.red { background: var(--red); }
+.cos-dot.amber { background: var(--amber); }
+.cos-dot.blue { background: var(--blue); }
+.cos-need-t { flex: 1; min-width: 0; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cos-clear { font-size: 12px; color: var(--t3); }
+.cos-clear b { color: var(--green); }
+.wp-head a.ch-a { text-decoration: none; white-space: nowrap; }
+.cos-chips { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.cos-chips::-webkit-scrollbar { display: none; }
+.cos-chip { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid var(--border); border-radius: 20px; font-size: 11px; font-weight: 500; color: var(--t2); text-decoration: none; white-space: nowrap; }
 .cos-chip:hover { border-color: #1483be; color: #1483be; }
 .cos-chip-n { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--t3); }
 .cos-chip-n.hot { color: #d6062f; }
-.cos-open { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid #0b2545; border-radius: 8px; font-size: 11px; font-weight: 600; color: #0b2545; text-decoration: none; white-space: nowrap; }
-.cos-open:hover { background: #0b2545; color: #fff; }
-.cos-open svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.cos-chip:focus-visible, .cos-open:focus-visible { outline: 2px solid #1483be; outline-offset: 1px; }
-/* Not enough room for everything: the chips scroll sideways instead of wrapping. */
-@media (max-width: 1240px) {
-  .cos-text { flex: 0 0 180px; }
-  .cos-chips { flex: 0 1 auto; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
-  .cos-chips::-webkit-scrollbar { display: none; }
-  .cos-chip { scroll-snap-align: start; }
-}
+.pulse { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); grid-template-rows: repeat(2, minmax(0,1fr)); gap: 8px; height: 100%; padding: 10px; }
 
-/* ── ZONE 1: BUSINESS PULSE ── */
-.home-col { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; container-type: inline-size; }
-.home-col .page { flex: none; overflow: visible; }
-.pulse-top { padding: 10px 20px 0; }
-.pulse { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; }
-@container (max-width: 560px) { .pulse { grid-template-columns: repeat(2, minmax(0,1fr)); } }
 .stat { display: flex; flex-direction: column; justify-content: center; background: var(--white); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-sm); padding: 8px 10px 7px; cursor: pointer; position: relative; overflow: hidden; transition: box-shadow .15s, transform .1s; }
 .stat:hover { box-shadow: var(--shadow-md); transform: translateY(-1px); }
 .stat::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; border-radius: 10px 10px 0 0; }
 .stat.blue::before { background: linear-gradient(90deg, var(--blue), var(--blue-mid)); }
 .stat.amber::before { background: linear-gradient(90deg, var(--amber), #fbbf24); }
 .stat.green::before { background: linear-gradient(90deg, var(--green), #34d399); }
-.stat-n { font-size: 18px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.02em; margin-bottom: 2px; }
-.stat-n.stat-n-peso { font-size: 16px; }
-.stat-lbl { font-size: 9px; color: var(--t3); font-weight: 500; margin-bottom: 2px; }
+.stat-n { font-size: 24px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.02em; margin-bottom: 2px; }
+.stat-lbl { font-size: 10px; color: var(--t3); font-weight: 500; margin-bottom: 2px; }
 .stat-lnk { font-size: 9px; color: var(--blue); font-weight: 600; margin-top: 4px; display: flex; align-items: center; gap: 3px; opacity: .8; }
 .stat-lnk.am { color: var(--amber); }
 .stat-lnk.gr { color: var(--green); }
@@ -476,7 +469,6 @@ body { font-family: var(--font); background: var(--bg); color: var(--t1); font-s
 
   .page { display: flex; flex-direction: column; flex-wrap: nowrap; padding: 12px 12px calc(68px + env(safe-area-inset-bottom, 0px)); }
 
-  .pulse-top { padding: 10px 12px 0; }
   .focus-split { grid-template-columns: minmax(0, 1fr); }
   .focus-split-l { border-right: none; border-bottom: 1px solid #e4e9f5; }
 
@@ -488,6 +480,8 @@ body { font-family: var(--font); background: var(--bg); color: var(--t1); font-s
   .wp-grip, .wp-presets { display: none; }
   .wp-move { display: flex; }
   .wp-foot { white-space: normal; }
+  .pulse { grid-template-rows: none; height: auto; }
+  .cos-chip { height: 32px; }
 
   .week-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .week-scroll .week-grid { min-width: 600px; }
@@ -496,15 +490,6 @@ body { font-family: var(--font); background: var(--bg); color: var(--t1); font-s
 
   .alert-banner, .gcal-banner { padding: 8px 12px; }
 
-  .cos-strip { margin: 8px 12px 0; padding: 0 10px; gap: 8px; }
-  .cos-text { flex-basis: 112px; }
-  .cos-space { display: none; }
-  .cos-chips { flex: 1 1 0; }
-  .cos-chip { height: 32px; }
-  .cos-open { width: 36px; height: 36px; padding: 0; }
-  .cos-open span { display: none; }
-  .cos-open svg { width: 16px; height: 16px; }
-  .pd-drawer { width: 100vw; }
 }
 
 /* Calendar alert confirmation */
