@@ -16,7 +16,7 @@ export const isMissingSetup = (error) => ["42P01", "PGRST205"].includes(error?.c
 /** Agents with their latest runs, pending approvals and this month's costs. */
 export async function fetchOverview() {
   const [agents, approvals, monthRuns] = await Promise.all([
-    supabase.from("agents").select("*").order("created_at").order("id").then(unwrap),
+    supabase.from("agents").select("*").is("retired_at", null).order("created_at").order("id").then(unwrap),
     supabase.from("agent_approvals").select("*").eq("status", "pending").order("created_at").then(unwrap),
     supabase.from("agent_runs").select("status, cost_usd").gte("started_at", monthStartIso()).limit(1000).then(unwrap),
   ]);
