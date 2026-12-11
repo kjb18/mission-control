@@ -85,3 +85,9 @@
 .pl-left.amber { color: #d97706; }
 .pl-left.gray { color: #64748b; }
 .pl-chip { font-size: 10px; color: #64748b; background: #f1f5f9; border-radius: 6px; padding: 1px 6px; }
+
+.pl-archived { margin-left: 4px; }
+.pl-table tbody tr.pl-arch-row { cursor: default; }
+.pl-restore { border: 1px solid #e2e8f0; background: #ffffff; color: #0f172a; border-radius: 6px; padding: 4px 12px; font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit; }
+.pl-restore:hover:not(:disabled) { background: #f1f5f9; }
+.pl-restore:disabled { opacity: 0.5; cursor: default; }

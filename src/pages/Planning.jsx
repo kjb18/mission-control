@@ -5,7 +5,7 @@ import { supabase } from "../lib/supabaseClient";
 import { useHierarchy } from "../lib/hierarchy";
 import TaskPanel from "../components/TaskPanel";
 import { pushDueEventIfChanged } from "../lib/calendarEvents";
-import { pushWorkItems } from "../lib/clickupSync";
+import { pushWorkItems, updateClickUpTask } from "../lib/clickupSync";
 import { STAGE_COLORS, stageOfProject, projectPnl, marginTone, daysUntil, healthOf } from "../lib/projects";
 
 // Planning: areas → projects → missions → tasks (work_items), migration 0017.
@@ -59,6 +59,9 @@ export default function Planning() {
   const [error, setError] = useState(null);
   const [panelTask, setPanelTask] = useState(null);
   const [panelOpen, setPanelOpen] = useState(false);
+  // Archived tasks are set aside: out of every count and board, found here.
+  const [showArchived, setShowArchived] = useState(false);
+  const [restoring, setRestoring] = useState(null);
 
   const loadTasks = useCallback(async () => {
     const { data, error: e } = await supabase.from("work_items").select("*").order("created_at");
@@ -85,6 +88,7 @@ export default function Planning() {
   }, [projects]);
   const reloadAll = useCallback(() => Promise.all([reloadHierarchy(), loadTasks()]), [reloadHierarchy, loadTasks]);
 
+  const liveTasks = useMemo(() => tasks.filter((t) => t.status !== "archived"), [tasks]);
   const byId = (list, id) => list.find((x) => x.id === id);
   const areaOf = (item) => byId(areas, item?.area_id);
   const projectOf = (item) => byId(projects, item?.project_id);
@@ -116,12 +120,31 @@ export default function Planning() {
     return {
       project: projects.filter(projectIn),
       mission: missions.filter(missionIn),
-      task: tasks.filter(taskIn),
+      task: liveTasks.filter(taskIn),
+      archived: tasks.filter((t) => t.status === "archived" && taskIn(t)),
     };
-  }, [selection, projects, missions, tasks]);
+  }, [selection, projects, missions, tasks, liveTasks]);
 
   const items = scoped[level];
+  const archivedView = showArchived && level === "task";
 
+  // Back to Open here, and un-archived in ClickUp when the task lives there.
+  const restoreTask = async (task) => {
+    setRestoring(task.id);
+    try {
+      if (task.clickup_task_id) await updateClickUpTask(task.clickup_task_id, { archived: false });
+      const { error: e } = await supabase.rpc("set_work_item_state", { p_id: task.id, p_status: "open" });
+      if (e) {
+        if (task.clickup_task_id) await updateClickUpTask(task.clickup_task_id, { archived: true }).catch(() => {});
+        throw new Error(e.message);
+      }
+    } catch (e) {
+      console.warn("[Planning] restore failed:", e.message);
+      setError(`Couldn't restore it: ${e.message}`);
+    }
+    await loadTasks();
+    setRestoring(null);
+  };
   // Parent ids for a new item created in the current scope.
   const parentIds = () => {
     const { type, id } = selection;
@@ -278,7 +301,7 @@ export default function Planning() {
     level === "project"
       ? missions.filter((m) => m.project_id === item.id).length
       : level === "mission"
-        ? tasks.filter((t) => t.mission_id === item.id).length
+        ? liveTasks.filter((t) => t.mission_id === item.id).length
         : null;
 
   const badgeFor = (item) => {
@@ -301,7 +324,7 @@ export default function Planning() {
     const left = daysUntil(item.deadline);
     const health = healthOf(item);
     const missionCount = missions.filter((m) => m.project_id === item.id).length;
-    const taskCount = tasks.filter((t) => t.project_id === item.id || missions.find((m) => m.id === t.mission_id)?.project_id === item.id).length;
+    const taskCount = liveTasks.filter((t) => t.project_id === item.id || missions.find((m) => m.id === t.mission_id)?.project_id === item.id).length;
     const deadlineTone = left < 7 ? "red" : left <= 30 ? "amber" : "gray";
     return (
       <div
@@ -462,10 +485,15 @@ export default function Planning() {
             <div className="pl-scope-title">{scopeTitle}</div>
             <div className="pl-levels">
               {levels.map((l) => (
-                <button key={l} className={`pl-level${level === l ? " on" : ""}`} onClick={() => setLevel(l)}>
+                <button key={l} className={`pl-level${level === l && !archivedView ? " on" : ""}`} onClick={() => { setLevel(l); setShowArchived(false); }}>
                   {LEVEL_LABEL[l]} <span>{scoped[l].length}</span>
                 </button>
               ))}
+              {levels.includes("task") && (
+                <button className={`pl-level pl-archived${archivedView ? " on" : ""}`} aria-pressed={archivedView} onClick={() => { setLevel("task"); setShowArchived((v) => !v); }}>
+                  Archived <span>{scoped.archived.length}</span>
+                </button>
+              )}
             </div>
           </div>
           <div className="pl-views">
@@ -488,7 +516,39 @@ export default function Planning() {
           </div>
         )}
 
-        {view === "kanban" ? (
+        {archivedView ? (
+          <div className="pl-table-wrap">
+            <table className="pl-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Archived</th>
+                  <th>Project</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {scoped.archived.map((item) => (
+                  <tr key={item.id} className="pl-arch-row">
+                    <td className="pl-td-name">{item.title}</td>
+                    <td>{item.archived_at ? item.archived_at.slice(0, 10) : "—"}</td>
+                    <td>{(projectOf(item) ?? projectOf(missionOf(item)))?.name ?? "—"}</td>
+                    <td>
+                      <button className="pl-restore" disabled={restoring === item.id} onClick={() => restoreTask(item)}>
+                        Restore
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {scoped.archived.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="pl-empty">No archived tasks.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        ) : view === "kanban" ? (
           <div className="pl-board">
             {COLUMNS[level].map((col) => {
               const colItems = items.filter((x) => statusKey(x.status) === col.key);

@@ -7,14 +7,15 @@
 //   - the x-cron-secret header (push, pull, cron only).
 //
 // Actions: push { ids?, mit?: { log_date, keys } } | pull | cron |
-//          register_webhook | backfill_preview | backfill_run { ids }
+//          register_webhook | backfill_preview | backfill_run { ids } |
+//          update_task { task_id, done: true | status | archived }  (owner only)
 //
 // Secrets: CLICKUP_API_KEY, CRON_SECRET, and optionally APP_URL.
 
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import { requireOwner, unauthorized, corsHeaders, errorMessage } from "../_shared/auth.ts";
 import {
-  clickupClient, constantTimeEqual, createBody, updateBody, failureText, isDeletedTask, isDoneStatus, planBackfill,
+  applyTaskUpdate, clickupClient, constantTimeEqual, createBody, parseTaskUpdate, updateBody, failureText, isDeletedTask, isDoneStatus, planBackfill,
   DEFAULT_APP_URL, DEFAULT_DONE_STATUS, DEFAULT_LIST_ID, MAX_PULL_TASKS, WORKSPACE_ID, type Task,
 } from "../_shared/clickupCore.ts";
 
@@ -336,6 +337,10 @@ Deno.serve(async (req) => {
       const pushed = await push(s).catch((e) => ({ error: errorMessage(e) }));
       const pulled = await pull(s);
       return json({ ok: true, pushed, pulled });
+    }
+    if (action === "update_task") {
+      const input = parseTaskUpdate(body);
+      return json({ ok: true, ...(await applyTaskUpdate(clickup(), input, s.doneStatus)) });
     }
     if (action === "register_webhook") return json({ ok: true, ...(await registerWebhook(s)) });
     if (action === "backfill_preview") return json({ ok: true, plan: await backfillPlan(s) });

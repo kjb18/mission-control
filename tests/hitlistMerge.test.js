@@ -47,3 +47,11 @@ test("a typed task with no row is still shown", () => {
   const out = mergeHitlist({ logTasks: [{ id: "local-1", text: "Offline", createdAt: new Date().toISOString() }] });
   assert.equal(out[0].label, "Offline");
 });
+
+test("typed tasks marked done or archived are not shown", () => {
+  const createdAt = new Date().toISOString();
+  assert.deepEqual(mergeHitlist({ logTasks: [
+    { id: "local-1", text: "A", createdAt, done: true },
+    { id: "local-2", text: "B", createdAt, archived: true },
+  ] }), []);
+});

@@ -45,6 +45,11 @@ export async function syncNow() {
   await admin({ action: "push" });
   return admin({ action: "pull" });
 }
+/**
+ * One change to one ClickUp task: { done: true }, { status } or { archived }.
+ * Resolves to what the task was before; throws if ClickUp refuses.
+ */
+export const updateClickUpTask = (taskId, change) => admin({ action: "update_task", task_id: taskId, ...change });
 export const registerWebhook = () => admin({ action: "register_webhook" });
 export const previewBackfill = async () => (await admin({ action: "backfill_preview" })).plan;
 export const runBackfill = (ids) => admin({ action: "backfill_run", ids });

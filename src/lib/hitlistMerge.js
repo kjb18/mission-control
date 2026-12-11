@@ -10,7 +10,7 @@ const SAME_WRITE_MS = 5 * 60 * 1000;
 /**
  * clickup: [{ id, label, age, ... }] open tasks from ClickUp (id = task id)
  * mc: [{ id, workItemId, clickupId, label, age, row }] open work_items
- * closed: [{ workItemId, clickupId, title, createdAt }] done or dropped rows
+ * closed: [{ workItemId, clickupId, title, createdAt }] done, dropped or archived rows
  * logTasks: [{ id, text, createdAt, work_item_id }] typed today (daily_logs)
  * mits: [{ clickupId, workItemId }] today's MITs, shown in their own panel
  */
@@ -46,6 +46,7 @@ export function mergeHitlist({ clickup = [], mc = [], closed = [], logTasks = []
   const rowIds = new Set([...mc, ...closed].map((r) => r.workItemId));
   const typed = logTasks
     .filter((t) => {
+      if (t.done || t.archived) return false;
       if (t.work_item_id && rowIds.has(t.work_item_id)) return false;
       if (byTitle.has(key(t.text))) return false;
       const at = Date.parse(t.createdAt);
