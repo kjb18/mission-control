@@ -196,6 +196,21 @@ export function buildServer(context) {
       p_agent_id: agent_id, p_deal_id: deal_id, p_po_number: po_number, p_po_date: po_date,
       p_payment_terms: payment_terms ?? null }));
 
+  action("list_unlinked_rfqs",
+    "RFQs on the Pipeline board with no client (shown as \"Unknown client\"), newest first, with reference, title, notes and the deal's client name if any. Read only.",
+    z.object({ agent_id: AGENT_ID }),
+    "agent_list_unlinked_rfqs",
+    ({ agent_id }) => ({ p_agent_id: agent_id }));
+
+  action("link_rfq_client",
+    "Link an RFQ without a client to its client, by name (an existing client is matched, otherwise created). Also fills the deal's client name when empty. Refused if the RFQ already has a different client. Use only when the evidence is clear.",
+    z.object({ agent_id: AGENT_ID, rfq_id: z.string().uuid(),
+      client_name: z.string().min(2).max(120).describe('Short name used in Mission Control, for example "PGPC", "EDC", "Maibarara"'),
+      evidence: z.string().min(5).max(500).describe("What shows the client, for example the sender domain and subject of the RFQ email") }),
+    "agent_link_rfq_client",
+    ({ agent_id, rfq_id, client_name, evidence }) => ({
+      p_agent_id: agent_id, p_rfq_id: rfq_id, p_client_name: client_name, p_evidence: evidence }));
+
   action("list_dormant_prospects",
     "Prospect companies with no touchpoint for the given number of days, largest estimated value first. Read only.",
     z.object({ agent_id: AGENT_ID, days: z.number().int().min(7).max(730).describe("For example 90") }),
