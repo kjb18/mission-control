@@ -4,6 +4,7 @@ import { createHmac } from "node:crypto";
 import {
   clickupClient, createBody, updateBody, dueFields, planBackfill, priorityFor, statusFor,
   validSignature, webhookAction,
+ parseTaskUpdate, applyTaskUpdate,
 } from "../supabase/functions/_shared/clickupCore.ts";
 
 const OPTS = { assignee: 7, doneStatus: "complete", appUrl: "https://app.test" };
@@ -86,4 +87,56 @@ test("backfill links by title once, creates once, and skips repeats", () => {
     [{ id: "cu", name: "CALL JOY" }]);
   assert.deepEqual(plan.map((p) => p.action), ["link", "skip", "create"]);
   assert.equal(plan[0].task_id, "cu");
+});
+
+// ---- update_task: the Hitlist's Done, Archive and Undo -------------------------
+const fakeClickUp = (task = {}, statuses = []) => {
+  const calls = [];
+  const request = async (method, path, body) => {
+    calls.push({ method, path, body });
+    if (path.startsWith("/list/")) return { ok: true, status: 200, data: { statuses } };
+    return { ok: true, status: 200, data: { status: { status: "in progress" }, archived: false, list: { id: "L1" }, ...task } };
+  };
+  return { calls, request, puts: () => calls.filter((c) => c.method === "PUT").map((c) => c.body) };
+};
+
+test("update_task takes a task id and exactly one change, nothing else", () => {
+  const ok = (extra) => parseTaskUpdate({ action: "update_task", task_id: "86abc", ...extra });
+  assert.deepEqual(ok({ done: true }), { taskId: "86abc", change: { done: true } });
+  assert.deepEqual(ok({ status: "to do" }), { taskId: "86abc", change: { status: "to do" } });
+  assert.deepEqual(ok({ archived: false }), { taskId: "86abc", change: { archived: false } });
+  for (const bad of [{}, { done: false }, { archived: "yes" }, { status: "" }, { status: "x", archived: true },
+    { done: true, name: "renamed" }, { archived: true, priority: 1 }]) {
+    assert.throws(() => ok(bad), undefined, JSON.stringify(bad));
+  }
+  for (const task_id of [undefined, "", "../list/1", "a?b=1", 5]) {
+    assert.throws(() => parseTaskUpdate({ action: "update_task", task_id, done: true }), undefined, String(task_id));
+  }
+});
+
+test("done uses the list's closed status and reports the one before it", async () => {
+  const cu = fakeClickUp({}, [{ status: "to do", type: "open" }, { status: "shipped", type: "done" }, { status: "Closed", type: "closed" }]);
+  const out = await applyTaskUpdate(cu.request, { taskId: "a", change: { done: true } }, "complete");
+  assert.deepEqual(cu.puts(), [{ status: "Closed" }]);
+  assert.deepEqual(out, { previous_status: "in progress", previous_archived: false });
+});
+
+test("done falls back to the configured status when the list has no closed one", async () => {
+  const cu = fakeClickUp({}, [{ status: "to do", type: "open" }]);
+  await applyTaskUpdate(cu.request, { taskId: "a", change: { done: true } }, "complete");
+  assert.deepEqual(cu.puts(), [{ status: "complete" }]);
+});
+
+test("archive and restore send only that field", async () => {
+  const cu = fakeClickUp();
+  await applyTaskUpdate(cu.request, { taskId: "a", change: { archived: true } }, "complete");
+  await applyTaskUpdate(cu.request, { taskId: "a", change: { status: "in progress" } }, "complete");
+  assert.deepEqual(cu.puts(), [{ archived: true }, { status: "in progress" }]);
+});
+
+test("a ClickUp refusal is thrown, not reported as success", async () => {
+  const request = async (method) => method === "PUT"
+    ? { ok: false, status: 400, data: { err: "Status not found" } }
+    : { ok: true, status: 200, data: { status: { status: "to do" }, list: { id: "L" } } };
+  await assert.rejects(applyTaskUpdate(request, { taskId: "a", change: { status: "nope" } }, "complete"), /Status not found/);
 });

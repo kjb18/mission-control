@@ -19,7 +19,8 @@ import { readSnapshot } from "../lib/missionSnapshot";
 import { readCommandData } from "../lib/chiefOfStaff";
 import { manilaToday } from "../lib/dateUtils";
 import { mergeHitlist } from "../lib/hitlistMerge";
-import { pushMits, pushWorkItems } from "../lib/clickupSync";
+import { pushMits, pushWorkItems, updateClickUpTask } from "../lib/clickupSync";
+import { applyExits, closeTask } from "../lib/hitlistActions";
 
 /* =============================================================================
    Self-contained homepage — a direct port of the approved reference artifact
@@ -1104,7 +1105,7 @@ export default function Home() {
       supabase
         .from("work_items")
         .select("id, title, created_at, clickup_task_id")
-        .in("status", ["done", "dropped"])
+        .in("status", ["done", "dropped", "archived"])
         .eq("type", "task")
         .order("updated_at", { ascending: false })
         .limit(HITLIST_MAX),
@@ -1316,12 +1317,13 @@ export default function Home() {
     setLogTasks(next);
     if (!schema.current.tasks) {
       console.warn("[Home] daily_logs has no tasks column — hitlist task kept in local state only.");
-      return;
+      return null;
     }
     const { error } = await supabase
       .from("daily_logs")
       .upsert({ log_date: isoDate(getManilaDate()), tasks: next }, { onConflict: "log_date" });
     if (error) console.warn("[Home] saving hitlist tasks to daily_logs failed:", error.message);
+    return error ?? null;
   }, []);
 
   const addToHitlist = useCallback(
@@ -1379,7 +1381,8 @@ export default function Home() {
 
   // Hitlist as shown: ClickUp tasks, Mission Control work_items and today's typed
   // tasks, matched by ClickUp id (lib/hitlistMerge.js), stalest first.
-  const hitlistView = useMemo(
+  const [hitlistExits, setHitlistExits] = useState([]);
+  const hitlistMerged = useMemo(
     () =>
       mergeHitlist({
         clickup: hitlist,
@@ -1390,6 +1393,8 @@ export default function Home() {
       }),
     [hitlist, mcTasks, closedTasks, logTasks, mitState]
   );
+  // Rows being closed, fading out or restored by Undo, on top of the merge.
+  const hitlistView = useMemo(() => applyExits(hitlistMerged, hitlistExits), [hitlistMerged, hitlistExits]);
 
   // ---- Cross-out (double click) --------------------------------------------------------
   const clickOrDouble = useClickOrDouble();
@@ -1525,6 +1530,90 @@ export default function Home() {
     calToastTimer.current = setTimeout(() => setCalToast(null), 5000);
   };
   useEffect(() => () => clearTimeout(calToastTimer.current), []);
+
+  // ---- Hitlist quick actions: Done and Archive ----------------------------------
+  const [hitlistToasts, setHitlistToasts] = useState([]);
+  const [overActs, setOverActs] = useState(null); // row whose buttons the pointer is on
+  const quickBusy = useRef(new Set());
+  const quickSeq = useRef(0);
+  const quickDeps = useMemo(
+    () => ({
+      findRows: async ({ workItemIds, clickupId }) => {
+        const read = (column, value) => supabase.from("work_items").select("id, status, clickup_task_id").eq(column, value);
+        const found = await Promise.all([
+          ...workItemIds.map((id) => read("id", id)),
+          ...(clickupId ? [read("clickup_task_id", clickupId)] : []),
+        ]);
+        const failed = found.find((r) => r.error);
+        if (failed) throw new Error(failed.error.message);
+        return [...new Map(found.flatMap((r) => r.data ?? []).map((r) => [r.id, r])).values()];
+      },
+      clickup: updateClickUpTask,
+      setRow: async (id, status) => {
+        const { error } = await supabase.rpc("set_work_item_state", { p_id: id, p_status: status });
+        if (error) throw new Error(error.message);
+      },
+      logTasks: () => logTasksRef.current,
+      saveLogTasks: async (next) => {
+        const error = await persistLogTasks(next);
+        if (error) throw new Error(error.message);
+      },
+    }),
+    [persistLogTasks]
+  );
+  const setExitPhase = (key, phase) => setHitlistExits((xs) => xs.map((x) => (x.key === key ? { ...x, phase } : x)));
+  const dropExit = (key) => setHitlistExits((xs) => xs.filter((x) => x.key !== key));
+  const dropToast = (key) => setHitlistToasts((ts) => ts.filter((x) => x.key !== key));
+  const quickAction = async (t, kind) => {
+    if (quickBusy.current.has(t.id)) return;
+    quickBusy.current.add(t.id);
+    const key = ++quickSeq.current;
+    const index = Math.max(0, hitlistView.findIndex((x) => x.id === t.id));
+    setHitlistExits((xs) => [...xs, { key, item: t, index, phase: "leaving" }]);
+    const fade = new Promise((r) => setTimeout(r, 200)).then(() => setExitPhase(key, "gone"));
+    let undo;
+    try {
+      undo = await closeTask(quickDeps, t, kind);
+    } catch (e) {
+      console.warn("[Home] hitlist quick action failed:", e.message);
+      dropExit(key);
+      setHitlistToasts((ts) => [...ts, { key, text: "Could not update ClickUp, task restored", bad: true }]);
+      setTimeout(() => dropToast(key), 5000);
+      quickBusy.current.delete(t.id);
+      return;
+    }
+    await fade;
+    let settled = false;
+    const finish = async () => {
+      if (settled) return;
+      settled = true;
+      dropToast(key);
+      await loadHitlist();
+      dropExit(key);
+      quickBusy.current.delete(t.id);
+    };
+    const timer = setTimeout(finish, 8000);
+    const onUndo = async () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      dropToast(key);
+      setExitPhase(key, "restored");
+      try {
+        await undo();
+        await loadHitlist();
+        dropExit(key);
+      } catch (e) {
+        console.warn("[Home] undo failed:", e.message);
+        setExitPhase(key, "gone");
+        const bad = { key: `${key}-undo`, text: "Could not undo, the task is still closed", bad: true };
+        setHitlistToasts((ts) => [...ts, bad]);
+        setTimeout(() => dropToast(bad.key), 5000);
+      }
+      quickBusy.current.delete(t.id);
+    };
+    setHitlistToasts((ts) => [...ts, { key, text: kind === "done" ? "Marked done" : "Archived", onUndo }]);
+  };
 
   // ---- Last week's unfinished chips (Mon–Wed prompt) ---------------------------------
   // { sunISO, labels } while the banner is showing, else null.
@@ -2327,8 +2416,9 @@ export default function Home() {
   const monthTitle = `${MONTHS_LONG[calMonth.m]} ${calMonth.y}`;
 
   // ---- Zones --------------------------------------------------------------------------
-  const staleCount = hitlistView.filter((t) => t.age > 14).length;
-  const hitlistShown = hitlistView.filter((t) =>
+  const hitlistLive = hitlistView.filter((t) => !t.leaving);
+  const staleCount = hitlistLive.filter((t) => t.age > 14).length;
+  const hitlistRows = hitlistView.filter((t) =>
     hitlistFilter === "stale" ? t.age > 14 : hitlistFilter === "clickup" ? t.source === "clickup" : true
   );
 
@@ -2443,7 +2533,7 @@ export default function Home() {
         extra: (
           <>
             <span className="bdg bdg-r">{staleCount} stale</span>
-            <span className="bdg bdg-gr">Showing {hitlistShown.length} {hitlistShown.length === 1 ? "task" : "tasks"}</span>
+            <span className="bdg bdg-gr">Showing {hitlistRows.filter((t) => !t.leaving).length} {hitlistRows.filter((t) => !t.leaving).length === 1 ? "task" : "tasks"}</span>
             <span className="ch-a" onClick={() => window.open(`https://app.clickup.com/${CLICKUP_WORKSPACE_ID}/home`, "_blank", "noopener")}>ClickUp ↗</span>
           </>
         ),
@@ -2457,20 +2547,25 @@ export default function Home() {
         taskDrop: { name: "hitlist", onDrop: dropOnHitlist },
         body: (
           <>
-            {hitlistShown.length === 0 && (
+            {hitlistRows.length === 0 && (
               <div className="mit-empty">
-                {hitlistView.length ? "No tasks match this filter." : hitlistError ? "ClickUp unavailable." : "Nothing on the hitlist."}
+                {hitlistLive.length ? "No tasks match this filter." : hitlistError ? "ClickUp unavailable." : "Nothing on the hitlist."}
               </div>
             )}
-            {hitlistShown.map((t) => {
+            {hitlistRows.map((t) => {
               const color = t.age > 14 ? "var(--red)" : t.age >= 7 ? "var(--orange)" : "var(--t4)";
               return (
                 <div
                   key={t.id}
-                  className={`bl-row${hitlistMeta[t.id]?.done ? " bl-done" : ""}`}
+                  className={`bl-row${hitlistMeta[t.id]?.done ? " bl-done" : ""}${t.leaving ? " bl-leaving" : ""}`}
                   onClick={() => openHitlistPanel(t)}
-                  draggable
+                  draggable={!t.leaving && overActs !== t.id}
                   onDragStart={(e) => {
+                    // Never a drag that began on the quick-action buttons.
+                    if (e.target.closest?.(".bl-acts")) {
+                      e.preventDefault();
+                      return;
+                    }
                     e.dataTransfer.setData("text/plain", hitlistMeta[t.id]?.label ?? t.label);
                     e.dataTransfer.setData("source", "hitlist");
                     e.dataTransfer.setData("hitlist-id", t.id);
@@ -2478,9 +2573,26 @@ export default function Home() {
                 >
                   <div className="bl-dot" style={{ background: color }}></div>
                   <div className="bl-n">{hitlistMeta[t.id]?.label ?? t.label}</div>
-                  {t.source === "clickup" && <span className="bdg bdg-gr" style={{ marginRight: 6 }}>CU</span>}
-                  {t.source === "mc" && <span className="bdg bdg-b" style={{ marginRight: 6 }}>MC</span>}
-                  <span className="bl-age" style={{ color: color === "var(--t4)" ? "var(--t3)" : color }}>{t.age}d</span>
+                  <span className="bl-tail">
+                    <span
+                      className="bl-acts"
+                      onMouseEnter={() => setOverActs(t.id)}
+                      onMouseLeave={() => setOverActs((id) => (id === t.id ? null : id))}
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
+                    >
+                      <button type="button" className="bl-act bl-act-done" title="Mark done" aria-label="Mark done" draggable={false} onClick={() => quickAction(t, "done")}>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="5 12.5 10 17.5 19 7.5" /></svg>
+                      </button>
+                      <button type="button" className="bl-act bl-act-arch" title="Archive" aria-label="Archive" draggable={false} onClick={() => quickAction(t, "archived")}>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="4.5" rx="1" /><path d="M5 9v9.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9" /><line x1="10" y1="13" x2="14" y2="13" /></svg>
+                      </button>
+                    </span>
+                    {t.source === "clickup" && <span className="bdg bdg-gr" style={{ marginRight: 6 }}>CU</span>}
+                    {t.source === "mc" && <span className="bdg bdg-b" style={{ marginRight: 6 }}>MC</span>}
+                    <span className="bl-age" style={{ color: color === "var(--t4)" ? "var(--t3)" : color }}>{t.age}d</span>
+                  </span>
                 </div>
               );
             })}
@@ -2900,6 +3012,17 @@ export default function Home() {
         onSave={savePanel}
         onDelete={deletePanelTask}
       />
+
+      {hitlistToasts.length > 0 && (
+        <div className="hl-toasts">
+          {hitlistToasts.map((x) => (
+            <div key={x.key} className={`hl-toast${x.bad ? " bad" : ""}`} role="status">
+              <span>{x.text}</span>
+              {x.onUndo && <button type="button" onClick={x.onUndo}>Undo</button>}
+            </div>
+          ))}
+        </div>
+      )}
 
       {calToast && <div className={`cal-toast${calToast.ok ? "" : " bad"}`} role="status">{calToast.msg}</div>}
 

@@ -159,6 +159,48 @@ export function clickupClient(opts: {
   };
 }
 
+export type TaskChange = { done: true } | { status: string } | { archived: boolean };
+
+/** The body of an update_task call: a task id and exactly one change. */
+export function parseTaskUpdate(body: Record<string, unknown>): { taskId: string; change: TaskChange } {
+  const { action: _action, task_id, ...rest } = body;
+  if (typeof task_id !== "string" || !/^[A-Za-z0-9_-]+$/.test(task_id)) throw new Error("task_id is required.");
+  const keys = Object.keys(rest);
+  const { done, status, archived } = rest;
+  if (keys.length === 1) {
+    if (done === true) return { taskId: task_id, change: { done } };
+    if (typeof status === "string" && status.trim()) return { taskId: task_id, change: { status } };
+    if (typeof archived === "boolean") return { taskId: task_id, change: { archived } };
+  }
+  throw new Error("Send exactly one of done: true, status, or archived.");
+}
+
+type Request = (method: string, path: string, body?: unknown) => Promise<{ ok: boolean; status: number; data: unknown }>;
+
+/**
+ * Applies the change and returns what the task was before it, so it can be
+ * undone. "done" means the status of type closed in the task's own list.
+ */
+export async function applyTaskUpdate(request: Request, input: { taskId: string; change: TaskChange }, doneStatus: string) {
+  const call = async (method: string, path: string, body?: unknown) => {
+    const res = await request(method, path, body);
+    if (!res.ok) throw new Error(failureText(res.status, res.data));
+    // deno-lint-ignore no-explicit-any
+    return res.data as any;
+  };
+  const path = `/task/${encodeURIComponent(input.taskId)}`;
+  const before = await call("GET", path);
+  let change: object = input.change;
+  if ("done" in input.change) {
+    const list = await call("GET", `/list/${encodeURIComponent(before.list?.id)}`);
+    // deno-lint-ignore no-explicit-any
+    const closed = (list.statuses ?? []).find((x: any) => x.type === "closed");
+    change = { status: closed?.status ?? doneStatus };
+  }
+  await call("PUT", path, change);
+  return { previous_status: before.status?.status ?? null, previous_archived: before.archived === true };
+}
+
 /** A short, safe description of a failed ClickUp call for sync_error. */
 export function failureText(status: number, data: unknown): string {
   const d = data as { err?: string; ECODE?: string } | null;
