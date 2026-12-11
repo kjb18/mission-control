@@ -22,7 +22,8 @@ begin
 end $$;
 revoke all on function public.find_or_create_client(text) from public, anon, authenticated;
 
--- 1. Existing RFQs.
+-- 1. Existing RFQs: create each named client once, then link.
+select public.find_or_create_client(n) from (select distinct client_name n from public.deals where client_name is not null) x;
 update public.rfqs r set client_id = public.find_or_create_client(d.client_name)
   from public.deals d
  where r.client_id is null and (d.rfq_id = r.id or r.deal_id = d.id)
