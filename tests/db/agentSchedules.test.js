@@ -15,7 +15,7 @@ before(async () => {
 
 test("the missed-run check can be applied on its own, with no alert delivery", async () => {
   const alone = await createDb({ skip: (file) => file.includes("alert_dispatch") || file.includes("barracks") || file.includes("agent_reads")
-    || file.includes("collections") || file.includes("phase2") || file.includes("decisions") || file.includes("clickup") });
+    || file.includes("collections") || file.includes("phase2") || file.includes("decisions") || file.includes("clickup") || file.includes("client_links") });
   const { rows } = await alone.query("select jobname, schedule from cron.job");
   assert.deepEqual(rows, [{ jobname: "agent-check-missed", schedule: "*/5 * * * *" }]);
 });
